@@ -1,0 +1,25 @@
+:root { color-scheme: light; font-family: "Instrument Sans Variable", "Instrument Sans", sans-serif; color: #27242b; background: #f5f2ee; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+button { font: inherit; }
+.entry { min-height: 100dvh; position: relative; background: #f5f2ee; }
+.entry-brand { position: absolute; top: 20px; left: 20px; display: flex; align-items: center; gap: 6px; font-size: 28px; line-height: 32px; font-weight: 700; letter-spacing: -0.04em; }
+.entry-brand img { display: block; }
+.entry-main { min-height: 100dvh; display: grid; place-items: center; padding: 76px 20px 32px; }
+.entry-content { width: min(100%, 440px); display: flex; flex-direction: column; align-items: center; gap: 24px; }
+.entry-content h1 { margin: 0; font-size: 28px; font-weight: 600; line-height: 34px; text-align: center; }
+.entry-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; }
+.entry-button { border: 0; border-radius: 6px; min-height: 40px; padding: 10px 12px; font-size: 14px; line-height: 20px; font-weight: 600; cursor: pointer; }
+.entry-button-primary { color: white; background: #56354d; }
+.entry-button-secondary { color: #27242b; background: #e4ddda; }
+.entry-link { border: 0; background: transparent; color: #56354d; font-size: 14px; font-weight: 500; min-height: 44px; padding: 12px 8px; cursor: pointer; }
+button:focus-visible { outline: 2px solid #315d95; outline-offset: 3px; }
+.entry-button:hover { filter: brightness(.95); }
+.entry-link:hover { text-decoration: underline; }
+.preview-status { position: fixed; left: 8px; bottom: 8px; padding: 4px 8px; background: #fff; color: #615b65; font-size: 12px; border-radius: 4px; }
+@media (max-width: 599px) {
+  .entry-brand { font-size: 26px; }
+  .entry-content { width: min(100%, 350px); }
+  .entry-content h1 { font-size: 24px; line-height: 30px; }
+  .entry-button { min-height: 48px; padding: 14px 16px; font-size: 16px; line-height: 20px; }
+}

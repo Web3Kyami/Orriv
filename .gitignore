@@ -12,3 +12,5 @@ node_modules/
 out/
 cache/
 broadcast/
+/spike/
+*.tsbuildinfo
