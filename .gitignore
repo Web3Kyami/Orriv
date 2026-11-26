@@ -1,0 +1,14 @@
+AGENTS.md
+START-HERE.md
+PACKAGE.sha256
+planning/
+references/
+sources/
+design/
+.env*
+!.env.example
+node_modules/
+.next/
+out/
+cache/
+broadcast/
