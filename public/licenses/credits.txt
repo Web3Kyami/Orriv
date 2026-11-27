@@ -1,0 +1,6 @@
+Orriv frontend preview
+
+Instrument Sans by The Instrument Sans Project Authors, distributed through Fontsource under SIL Open Font License 1.1. See instrument-sans.txt.
+IBM Plex Mono by IBM, distributed through Fontsource under SIL Open Font License 1.1. See ibm-plex-mono.txt.
+Phosphor Regular icons by Phosphor Icons, MIT license. Source exports from the approved Orriv Figma file. See phosphor-icons.txt.
+Orriv Split Aperture mark: original approved Orriv design asset.
