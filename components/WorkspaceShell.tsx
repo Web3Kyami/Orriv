@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { containDialogFocus, openDialogElement, closeDialogElement } from "./dialog-focus";
 import { useEffect, useRef, useState, type PropsWithChildren } from "react";
 import "./shell.css";
 
@@ -80,15 +81,17 @@ export function WorkspaceShell({
   children,
 }: WorkspaceShellProps) {
   const [dialog, setDialog] = useState<"more" | "role" | null>(null);
+  const [dialogContent, setDialogContent] = useState<"more" | "role">("role");
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const element = dialogRef.current;
     if (!element) return;
-    if (dialog && !element.open) element.showModal();
-    if (!dialog && element.open) element.close();
+    if (dialog && !element.open) openDialogElement(element);
+    if (!dialog && element.open) closeDialogElement(element);
   }, [dialog]);
 
+  const orderedRoles = [...roleOptions.filter((option) => option.id === "executor"), ...roleOptions.filter((option) => option.id !== "executor")];
   const selectedRole =
     roleOptions.find((item) => item.id === role)?.label ?? role;
   const currentDestination = activeDestination
@@ -104,12 +107,18 @@ export function WorkspaceShell({
     normalizedDestination === "developers" ||
     normalizedDestination === "settings";
 
-  function openDialog(next: "more" | "role") {
+  function openDialog(next: "more" | "role", trigger?: HTMLElement) {
+    if (next === "role" && trigger && dialogRef.current) {
+      const rect = trigger.getBoundingClientRect();
+      dialogRef.current.style.setProperty("--role-left", `${Math.max(8, Math.min(rect.left, window.innerWidth - 232))}px`);
+      dialogRef.current.style.setProperty("--role-bottom", `${window.innerHeight - rect.top + 8}px`);
+    }
+    setDialogContent(next);
     setDialog(next);
   }
 
   function closeDialog() {
-    dialogRef.current?.close();
+    closeDialogElement(dialogRef.current);
     setDialog(null);
   }
 
@@ -125,7 +134,7 @@ export function WorkspaceShell({
       title={selectedRole}
       aria-haspopup="dialog"
       aria-expanded={dialog === "role"}
-      onClick={() => openDialog("role")}
+      onClick={(event) => openDialog("role", event.currentTarget)}
     >
       <span className="workspace-role-copy">
         <span className="workspace-role-value">{selectedRole}</span>
@@ -260,29 +269,35 @@ export function WorkspaceShell({
       </div>
 
       <dialog
-        className="workspace-dialog"
+        className={`workspace-dialog${dialogContent === "role" ? " role-dialog" : ""}`}
+        onClick={(event) => {
+          if (event.target !== event.currentTarget) return;
+          const rect = event.currentTarget.getBoundingClientRect();
+          if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeDialog();
+        }}
+        onKeyDown={containDialogFocus}
         ref={dialogRef}
         aria-labelledby="workspace-dialog-title"
         onClose={() => {
           if (!dialogRef.current?.open) setDialog(null);
         }}
-        onCancel={() => setDialog(null)}
+        onCancel={(event) => { event.preventDefault(); closeDialog(); }}
       >
         <div className="workspace-dialog-header">
           <h2 id="workspace-dialog-title">
-            {dialog === "more" ? "More" : "Change role"}
+            {dialogContent === "more" ? "More" : "Switch identity"}
           </h2>
           <button
-            className="workspace-dialog-close"
+            className="workspace-dialog-close button secondary"
             type="button"
             onClick={closeDialog}
             aria-label="Close dialog"
           >
-            ×
+            Close
           </button>
         </div>
 
-        {dialog === "more" ? (
+        {dialogContent === "more" ? (
           <div className="workspace-dialog-list">
             {destinations
               .filter((item) => !item.mobile)
@@ -308,7 +323,7 @@ export function WorkspaceShell({
               ))}
             <div className="workspace-role-options" aria-label="Selected role">
               <span className="workspace-role-caption">Selected role</span>
-              {roleOptions.map((option) => (
+              {orderedRoles.map((option) => (
                 <button
                   className="workspace-role-option"
                   type="button"
@@ -318,7 +333,7 @@ export function WorkspaceShell({
                 >
                   <span>{option.label}</span>
                   {role === option.id ? (
-                    <span aria-hidden="true">✓</span>
+                    <Image src="/icons/check.svg" width={18} height={18} alt="" aria-hidden="true" />
                   ) : null}
                 </button>
               ))}
@@ -329,7 +344,7 @@ export function WorkspaceShell({
             className="workspace-role-options"
             aria-label="Choose a demo role"
           >
-            {roleOptions.map((option) => (
+            {orderedRoles.map((option) => (
               <button
                 className="workspace-role-option"
                 type="button"
@@ -338,7 +353,7 @@ export function WorkspaceShell({
                 onClick={() => chooseRole(option.id)}
               >
                 <span>{option.label}</span>
-                {role === option.id ? <span aria-hidden="true">✓</span> : null}
+                {role === option.id ? <Image src="/icons/check.svg" width={18} height={18} alt="" aria-hidden="true" /> : null}
               </button>
             ))}
           </div>

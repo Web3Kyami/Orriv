@@ -1,4 +1,6 @@
 .workspace-shell {
+  --motion-enter: cubic-bezier(.32, .72, 0, 1);
+  --motion-exit: cubic-bezier(.55, 0, 1, .45);
   --shell-canvas: #f5f2ee;
   --shell-rail: #ece8e4;
   --shell-ink: #27242b;
@@ -78,7 +80,12 @@
   font-weight: 500;
   line-height: 18px;
   text-decoration: none;
-  transition: background-color 150ms ease, color 150ms ease;
+  transition: background-color 120ms var(--motion-exit), color 120ms var(--motion-exit);
+}
+@media (pointer: coarse) and (min-width: 600px) {
+  .workspace-nav-link {
+    height: 44px;
+  }
 }
 
 .workspace-nav-link img {
@@ -90,9 +97,13 @@
   background: var(--shell-selected);
 }
 
-.workspace-nav-link:hover {
-  color: var(--shell-ink);
-  background: color-mix(in srgb, var(--shell-selected) 72%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .workspace-nav-link:hover {
+    color: var(--shell-ink);
+    background: color-mix(in srgb, var(--shell-selected) 72%, transparent);
+    transition-duration: 150ms;
+    transition-timing-function: var(--motion-enter);
+  }
 }
 
 .workspace-rail-bottom {
@@ -206,25 +217,26 @@
   padding: 0;
   overflow-y: auto;
   opacity: 0;
-  transform: translateY(8px) scale(.98);
+  transform: translateY(4px) scale(.97);
   border: 1px solid var(--shell-line);
   border-radius: 12px;
   color: var(--shell-ink);
   background: #fff;
   box-shadow: 0 16px 48px rgb(39 36 43 / 18%);
-  transition: opacity 200ms ease, transform 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete;
+  transition: opacity 120ms var(--motion-exit), transform 120ms var(--motion-exit), display 120ms allow-discrete, overlay 120ms allow-discrete;
 }
 
 .workspace-dialog[open] {
   opacity: 1;
   transform: translateY(0) scale(1);
-  transition-duration: 280ms;
+  transition-duration: 160ms;
+  transition-timing-function: var(--motion-enter);
 }
 
 @starting-style {
   .workspace-dialog[open] {
     opacity: 0;
-    transform: translateY(8px) scale(.98);
+    transform: translateY(4px) scale(.97);
   }
 }
 
@@ -232,17 +244,108 @@
   opacity: 0;
   background: rgb(39 36 43 / 34%);
   backdrop-filter: blur(5px);
-  transition: opacity 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete;
+  transition: opacity 120ms var(--motion-exit), display 120ms allow-discrete, overlay 120ms allow-discrete;
 }
 
 .workspace-dialog[open]::backdrop {
   opacity: 1;
-  transition-duration: 280ms;
+  transition-duration: 160ms;
+  transition-timing-function: var(--motion-enter);
 }
 
 @starting-style {
   .workspace-dialog[open]::backdrop {
     opacity: 0;
+  }
+}
+
+@media (min-width: 600px) {
+  .workspace-dialog.role-dialog {
+    position: fixed;
+    top: auto;
+    right: auto;
+    bottom: var(--role-bottom);
+    left: var(--role-left);
+    width: 216px;
+    max-width: calc(100vw - 32px);
+    max-height: min(70dvh, 640px);
+    margin: 0;
+    transform-origin: bottom left;
+    box-shadow: none;
+  }
+
+  .workspace-dialog.role-dialog::backdrop {
+    background: transparent;
+    backdrop-filter: none;
+  }
+
+  .role-dialog .workspace-dialog-header {
+    min-height: 38px;
+    padding: 4px 12px;
+    border-bottom: 0;
+  }
+
+  .role-dialog .workspace-dialog-header h2 {
+    color: var(--shell-muted);
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .role-dialog .workspace-dialog-close {
+    display: none;
+  }
+
+  .role-dialog .workspace-role-options {
+    gap: 2px;
+    padding: 6px;
+  }
+
+  .role-dialog .workspace-role-option {
+    min-height: 38px;
+    padding: 0 8px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 599px) {
+  .role-dialog .workspace-dialog-header {
+    min-height: 64px;
+    justify-content: flex-end;
+    padding: 12px 20px 4px;
+    border-bottom: 0;
+  }
+
+  .role-dialog .workspace-dialog-header h2 {
+    position: absolute;
+    top: 80px;
+    left: 40px;
+    color: var(--shell-muted);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+  }
+
+  .role-dialog .workspace-dialog-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .role-dialog .workspace-role-options {
+    gap: 2px;
+    padding: 42px 28px 20px;
+  }
+
+  .role-dialog .workspace-role-option {
+    min-height: 44px;
+    padding-inline: 12px;
+    font-size: 16px;
+  }
+}
+
+@media (min-width: 600px) and (pointer: coarse) {
+  .role-dialog .workspace-role-option {
+    min-height: 44px;
   }
 }
 
@@ -267,14 +370,15 @@
 }
 
 .workspace-dialog-close {
-  width: 44px;
-  height: 44px;
+  min-width: 76px;
+  height: 48px;
+  padding: 12px 16px;
   border: 0;
   border-radius: 6px;
   color: var(--shell-muted);
   background: transparent;
-  font-size: 28px;
-  line-height: 1;
+  font-size: 16px;
+  line-height: 24px;
   cursor: pointer;
 }
 
@@ -307,10 +411,14 @@
   justify-content: space-between;
 }
 
-.workspace-more-link:hover,
-.workspace-role-option:hover,
 .workspace-role-option[aria-pressed="true"] {
   background: var(--shell-selected);
+}
+@media (hover: hover) and (pointer: fine) {
+  .workspace-more-link:hover,
+  .workspace-role-option:hover {
+    background: var(--shell-selected);
+  }
 }
 
 .workspace-dialog-account {
@@ -545,6 +653,8 @@
 
   .workspace-dialog[open] {
     transform: translateY(0);
+    transition-duration: 280ms;
+    transition-timing-function: var(--motion-enter);
   }
 
   @starting-style {
@@ -555,6 +665,15 @@
 
   .workspace-dialog::backdrop {
     background: rgb(39 36 43 / 34%);
+  }
+  .workspace-dialog[open]::backdrop {
+    transition-duration: 280ms;
+    transition-timing-function: var(--motion-enter);
+  }
+  .workspace-dialog,
+  .workspace-dialog::backdrop {
+    transition-duration: 200ms;
+    transition-timing-function: var(--motion-exit);
   }
 }
 

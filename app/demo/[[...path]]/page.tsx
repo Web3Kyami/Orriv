@@ -1,5 +1,4 @@
 import { notFound } from "next/navigation";
-import { DemoWorkspace } from "../../../components/DemoWorkspace";
 export default async function DemoPage({
   params,
 }: {
@@ -8,5 +7,5 @@ export default async function DemoPage({
   if (process.env.NODE_ENV === "production") notFound();
   const { path = [] } = await params;
   if (path.length && (path[0] !== "w" || path[1] !== "northstar")) notFound();
-  return <DemoWorkspace segments={path.slice(2)} />;
+  return null;
 }

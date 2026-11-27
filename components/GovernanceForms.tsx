@@ -224,7 +224,7 @@ export function PolicyChangeForm({ state, onPropose, error }: FormProps) {
         </div>
       ) : (
         <div className="governance-grid">
-          <form className="form-stack governance-form policy-change-form" onSubmit={showReview}>
+          <form className="form-stack governance-form policy-change-form" onChange={() => setDraftError("")} onSubmit={showReview}>
             <label>
               Contract
               <select
@@ -484,6 +484,7 @@ export function AddSignerForm({ state, onPropose, error }: FormProps) {
         </div>
       ) : (
         <form
+          onChange={() => setDraftError("")}
           className="form-stack governance-form signer-add-form"
           onSubmit={showReview}
         >

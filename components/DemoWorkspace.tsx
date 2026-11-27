@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { containDialogFocus, openDialogElement, closeDialogElement } from "./dialog-focus";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { WorkspaceShell } from "./WorkspaceShell";
@@ -151,18 +152,18 @@ function Confirm({
     <>
       <button
         className="button danger"
-        onClick={() => dialog.current?.showModal()}
+        onClick={() => openDialogElement(dialog.current)}
       >
         {action}
       </button>
-      <dialog ref={dialog} className="confirm-dialog" aria-label={heading}>
+      <dialog onCancel={(event) => { event.preventDefault(); closeDialogElement(event.currentTarget); }} onKeyDown={containDialogFocus} ref={dialog} className="confirm-dialog" aria-label={heading}>
         <h2>{heading}</h2>
         <p>{description}</p>
         <div className="actions">
           <button
             autoFocus
             className="button secondary"
-            onClick={() => dialog.current?.close()}
+            onClick={() => closeDialogElement(dialog.current)}
           >
             Keep {action === "Reset workspace" ? "workspace" : "operation"}
           </button>
@@ -170,7 +171,7 @@ function Confirm({
             className="button danger"
             onClick={() => {
               onConfirm();
-              dialog.current?.close();
+              closeDialogElement(dialog.current);
             }}
           >
             {action}
@@ -186,37 +187,80 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
   const pathname = usePathname();
   const contentRef = useRef<HTMLDivElement>(null);
   const previousPath = useRef(pathname);
+  const lastKeyboardNavigation = useRef(0);
+  const operationReturn = useRef<{ id: string; href: string; scroll: number; row: string } | null>(null);
+  const returningToList = useRef(false);
+  const [announcement, setAnnouncement] = useState("");
+  const pendingApprovalFeedback = useRef<{ id: string; role: DemoRole } | null>(null);
+  const pendingOutcomeFeedback = useRef(false);
+  useEffect(() => {
+    const track = (event: KeyboardEvent) => {
+      if (["Enter", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
+        lastKeyboardNavigation.current = performance.now();
+    };
+    window.addEventListener("keydown", track, true);
+    return () => window.removeEventListener("keydown", track, true);
+  }, []);
   const routeAnimation = useRef<Animation | null>(null);
   useEffect(() => {
     if (previousPath.current !== pathname) {
       routeAnimation.current?.cancel();
       if (
         contentRef.current &&
-        !matchMedia("(prefers-reduced-motion: reduce)").matches
+        !matchMedia("(prefers-reduced-motion: reduce)").matches &&
+        performance.now() - lastKeyboardNavigation.current > 250
       ) {
         const mobile = matchMedia("(max-width:599px)").matches;
-        const drill =
-          mobile &&
-          (pathname.split("/").length > 6 ||
-            previousPath.current.split("/").length > 6);
+        const depth = pathname.split("/").length;
+        const previousDepth = previousPath.current.split("/").length;
+        const detail = depth > 5 || previousDepth > 5;
+        const drill = mobile && detail;
         routeAnimation.current = contentRef.current.animate(
           drill
             ? [
                 {
                   opacity: 0.6,
-                  transform: `translateX(${pathname.split("/").length > 6 ? 20 : -20}px)`,
+                  transform: `translateX(${depth > previousDepth ? 20 : -20}px)`,
                 },
                 { opacity: 1, transform: "translateX(0)" },
               ]
             : [{ opacity: 0.6 }, { opacity: 1 }],
-          { duration: drill ? 240 : 120, easing: "cubic-bezier(.32,.72,0,1)" },
+          { duration: drill ? 240 : detail ? 150 : 120, easing: "cubic-bezier(.32,.72,0,1)" },
         );
       }
       previousPath.current = pathname;
+      const approval = pendingApprovalFeedback.current;
+      pendingApprovalFeedback.current = null;
+      if (approval && pathname === `${BASE}/operations/${approval.id}` && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const row = Array.from(contentRef.current?.querySelectorAll<HTMLElement>("[data-approval-role]") ?? [])
+          .find((element) => element.dataset.approvalRole === approval.role);
+        row?.animate([{ backgroundColor: getComputedStyle(document.documentElement).getPropertyValue("--selection").trim() }, { backgroundColor: "transparent" }], { duration: 180, easing: "cubic-bezier(.32,.72,0,1)" });
+      }
+      if (returningToList.current && pathname === `${BASE}/operations`) {
+        returningToList.current = false;
+        const saved = operationReturn.current;
+        requestAnimationFrame(() => {
+          if (window.location.pathname !== `${BASE}/operations`) return;
+          const row = Array.from(contentRef.current?.querySelectorAll<HTMLAnchorElement>("a.record") ?? [])
+            .find((link) => link.getAttribute("href") === saved?.row);
+          const target = row ?? contentRef.current?.querySelector("h1");
+          if (target instanceof HTMLElement) {
+            if (!row) target.tabIndex = -1;
+            target.focus({ preventScroll: true });
+          }
+          window.scrollTo(0, saved?.scroll ?? 0);
+        });
+      }
     }
   }, [pathname]);
   const query = useSearchParams();
   const [state, setState] = useState<DemoSession | null>(null);
+  useEffect(() => {
+    if (!pendingOutcomeFeedback.current) return;
+    pendingOutcomeFeedback.current = false;
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+      contentRef.current?.querySelector("[data-operation-outcome]")?.animate([{ opacity: 0.6 }, { opacity: 1 }], { duration: 180, easing: "cubic-bezier(.32,.72,0,1)" });
+  }, [state]);
   const [role, setRole] = useState<DemoRole>("executor");
   const [error, setError] = useState("");
   const [storageError, setStorageError] = useState("");
@@ -284,10 +328,26 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
   }
   function apply(result: TransitionResult<unknown>) {
     if (result.ok) {
-      if (save(result.state)) setError("");
-    } else setError(result.reason);
+      if (save(result.state)) {
+        setError("");
+        const changed = result.state.operations.find((operation) => {
+          const before = state?.operations.find((item) => item.id === operation.id);
+          return before && before.status !== operation.status && ["executed", "cancelled"].includes(operation.status);
+        }) ?? result.state.operations.find((operation) => {
+          const before = state?.operations.find((item) => item.id === operation.id);
+          return before && before.approvals.length !== operation.approvals.length;
+        });
+        if (changed && ["executed", "cancelled"].includes(changed.status)) pendingOutcomeFeedback.current = true;
+        if (changed) setAnnouncement(changed.status === "executed" ? "Target state changed." : changed.status === "cancelled" ? "Operation cancelled." : `${changed.approvals.length} of ${getOperationQuorum(result.state, changed.id)?.required ?? changed.requiredQuorum} approvals recorded.`);
+      }
+    } else { setAnnouncement(""); setError(result.reason); }
   }
   function reset() {
+    operationReturn.current = null;
+    returningToList.current = false;
+    pendingApprovalFeedback.current = null;
+    pendingOutcomeFeedback.current = false;
+    setAnnouncement("");
     const seed = createDemoSession(crypto.randomUUID(), now());
     if (save(seed)) {
       setRole("executor");
@@ -309,6 +369,7 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
     try {
       sessionStorage.setItem(`${KEY}:role`, next);
       setRole(next as DemoRole);
+      setAnnouncement("");
       setError("");
     } catch {
       setError("The selected account could not be saved. Try again.");
@@ -396,6 +457,11 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
             className="record"
             key={op.id}
             href={`${BASE}/operations/${op.id}`}
+            onClick={() => {
+              if (pathname === `${BASE}/operations`)
+                operationReturn.current = { id: op.id, href: pathname + (query.size ? `?${query.toString()}` : ""), scroll: window.scrollY, row: `${BASE}/operations/${op.id}` };
+              else operationReturn.current = null;
+            }}
           >
             <div>
               <strong>{operationTitle(op)}</strong>
@@ -488,13 +554,14 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
   }
   function operations() {
     const view = query.get("view") === "history" ? "history" : "queue";
-    const filter = query.get("status") ?? "all";
+    const requestedFilter = query.get("status") ?? "all";
     const all = view === "queue" ? queue : history;
-    const list = all.filter((op) => filter === "all" || status(op) === filter);
     const options =
       view === "queue"
         ? ["Awaiting approvals", "Quorum met"]
         : ["Executed", "Cancelled", "Expired", "Stale"];
+    const filter = options.includes(requestedFilter) ? requestedFilter : "all";
+    const list = all.filter((op) => filter === "all" || status(op) === filter);
     return (
       <div className="operations-surface">
         <PageTitle
@@ -916,7 +983,11 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
                 onClick={() => {
                   const result = approveOperation(current, op.id, role, now());
                   if (result.ok) {
-                    if (save(result.state)) router.push(back);
+                    if (save(result.state)) {
+                      pendingApprovalFeedback.current = { id: op.id, role };
+                      setAnnouncement(`${op.approvals.length + 1} of ${threshold(op)} approvals recorded.`);
+                      router.push(back);
+                    }
                   } else setError(result.reason);
                 }}
               >
@@ -985,7 +1056,10 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
               : "Active";
     return (
       <>
-        <Link className="text-link back-link" href={`${BASE}/operations`}>
+        <Link className="text-link back-link"
+          href={operationReturn.current?.id === op.id ? operationReturn.current.href : `${BASE}/operations`}
+          scroll={false}
+          onClick={() => { returningToList.current = true; }}>
           Back to operations
         </Link>
         <div className="task-title">
@@ -1030,7 +1104,9 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
                 </dd>
                 <dt>Policy</dt>
                 <dd>
-                  {c.name.startsWith("Application")
+                  {op.action === "addSigner" || op.action === "revokeSigner"
+                    ? "Workspace governance"
+                    : c.name.startsWith("Application")
                     ? "Application control"
                     : "Registry control"}
                 </dd>
@@ -1150,6 +1226,7 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
                   return (
                     <div
                       key={s.role}
+                      data-approval-role={s.role}
                       className={`approval-row${yes ? " accepted" : ""}`}
                     >
                       <span>{s.label}</span>
@@ -1188,7 +1265,7 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
               </div>
               <div className="simple-record">
                 <strong>Outcome</strong>
-                <span className={statusColor(st)}>
+                <span data-operation-outcome className={statusColor(st)}>
                   {st === "Executed"
                     ? "Target state changed"
                     : st === "Awaiting approvals" || st === "Quorum met"
@@ -1244,7 +1321,7 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
                   />
                 </div>
               )}
-              <p className="feedback" role="status">
+              <p className="feedback" role="status" style={error === "Copied." ? { color: "var(--green)" } : undefined}>
                 {error}
               </p>
             </section>
@@ -1410,7 +1487,8 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
         ) : undefined
       }
     >
-      <div ref={contentRef} key={pathname}>
+      <p className="sr-only" role="status" aria-atomic="true">{announcement}</p>
+      <div ref={contentRef} key={pathname} onChangeCapture={() => setError("")}>
         {content}
       </div>
     </WorkspaceShell>
@@ -1448,6 +1526,7 @@ function OperationForm({
   const [value, setValue] = useState("2");
   const [policyAction, setPolicyAction] = useState<DemoAction>("pause");
   const [review, setReview] = useState(false);
+  const expiryInput = useRef<HTMLSelectElement>(null);
   const [validation, setValidation] = useState("");
   const supported = state.policies.filter((p) => p.contractId === contract);
   const selected =
@@ -1472,6 +1551,7 @@ function OperationForm({
             )?.threshold ?? state.currentGovernanceQuorum,
           )
         : selected.threshold;
+  const signerLabel = state.signers.find((signer) => signer.role === signerRole)?.label ?? roles[signerRole];
   const [exactExpiry, setExactExpiry] = useState(0);
   const [draftReady, setDraftReady] = useState(false);
   useEffect(() => {
@@ -1576,7 +1656,7 @@ function OperationForm({
               {selected.action === "updatePolicy"
                 ? `${policyAction}: ${value} of ${eligible} approvals`
                 : selected.action === "revokeSigner"
-                  ? `Revoke ${roles[signerRole]}`
+                  ? `Revoke ${signerLabel}`
                   : "None"}
             </dd>
             <dt>Current state</dt>
@@ -1594,7 +1674,7 @@ function OperationForm({
               {selected.action === "updatePolicy"
                 ? `${value} of ${eligible} approvals`
                 : selected.action === "revokeSigner"
-                  ? `${roles[signerRole]} no longer eligible`
+                  ? `${signerLabel} no longer eligible`
                   : selected.action === "pause"
                     ? "Paused"
                     : "Active"}
@@ -1624,7 +1704,7 @@ function OperationForm({
             </button>
             <button
               className="button secondary"
-              onClick={() => setReview(false)}
+              onClick={() => { setReview(false); requestAnimationFrame(() => expiryInput.current?.focus()); }}
             >
               Back to edit
             </button>
@@ -1632,7 +1712,7 @@ function OperationForm({
         </>
       ) : (
         <div className="split proposal-layout">
-          <form className="form-stack" onSubmit={check}>
+          <form className="form-stack" onChange={() => setValidation("")} onSubmit={check}>
             <label>
               Contract
               <select
@@ -1735,8 +1815,9 @@ function OperationForm({
             <label>
               Expiry
               <select
-                aria-invalid={!!validation}
-                aria-describedby={validation ? "expiry-error" : undefined}
+                ref={expiryInput}
+                aria-invalid={validation === "Choose an expiry." || undefined}
+                aria-describedby={validation === "Choose an expiry." ? "expiry-error" : undefined}
                 value={expiry}
                 onChange={(e) => {
                   setExpiry(e.target.value);
@@ -1787,7 +1868,7 @@ function OperationForm({
               {selected.action === "updatePolicy"
                 ? `${value} of ${eligible} approvals`
                 : selected.action === "revokeSigner"
-                  ? `${roles[signerRole]} no longer eligible`
+                  ? `${signerLabel} no longer eligible`
                   : selected.action === "pause"
                     ? "Paused"
                     : "Active"}
@@ -1823,7 +1904,7 @@ function StatusFilter({
       `${Math.max(16, rect.right - 240)}px`,
     );
     dialog.current!.style.setProperty("--filter-top", `${rect.bottom + 8}px`);
-    dialog.current?.showModal();
+    openDialogElement(dialog.current);
   }
   return (
     <>
@@ -1843,6 +1924,8 @@ function StatusFilter({
       <dialog
         ref={dialog}
         className="workspace-dialog status-filter-dialog"
+        onKeyDown={containDialogFocus}
+        onCancel={(event) => { event.preventDefault(); closeDialogElement(event.currentTarget); }}
         aria-label={`Filter ${view}`}
         onClick={(e) => {
           if (e.target === e.currentTarget) {
@@ -1853,7 +1936,7 @@ function StatusFilter({
               e.clientY < r.top ||
               e.clientY > r.bottom
             )
-              dialog.current?.close();
+              closeDialogElement(dialog.current);
           }
         }}
       >
@@ -1861,7 +1944,7 @@ function StatusFilter({
           <h2>Filter {view}</h2>
           <button
             className="button secondary"
-            onClick={() => dialog.current?.close()}
+            onClick={() => closeDialogElement(dialog.current)}
           >
             Close
           </button>
@@ -1874,11 +1957,11 @@ function StatusFilter({
               aria-pressed={value === option}
               onClick={() => {
                 onSelect(option);
-                dialog.current?.close();
+                closeDialogElement(dialog.current);
               }}
             >
               {option === "all" ? "All statuses" : option}
-              {option === value && <span aria-hidden="true">✓</span>}
+              {option === value && <img src="/icons/check.svg" width="18" height="18" alt="" aria-hidden="true" />}
             </button>
           ))}
         </div>
