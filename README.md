@@ -15,9 +15,9 @@ The preview routes deliberately return 404 in production. `npm run build` checks
 
 ## Checks
 
-Run `npm run typecheck`, `npm run test:demo`, and `npm run build`. Model tests exercise simulation state only. They do not prove contract enforcement, signature validity, or live authorization.
+Run `npm run typecheck`, `npm run test:frontend`, and `npm run build`. Model tests exercise simulation state only. They do not prove contract enforcement, signature validity, or live authorization.
 
-The workspace includes navigation, responsive lists and details, proposal review, distinct signer approvals, executor actions, lifecycle history, policy and signer governance, and reset. Simulation outcomes are local state changes. They are not blockchain receipts, hashes, or evidence of a deployed application.
+The workspace includes navigation, responsive lists and details, proposal review, distinct signer approvals, executor actions, lifecycle history, policy and signer governance, dedicated policy and registered signer forms, contract address validation with honest verification-unavailable recovery, and reset. Simulation outcomes are local state changes. They are not blockchain receipts, hashes, or evidence of a deployed application.
 
 Live onboarding, target linking, provider signing, scoped execution, authenticated APIs, verified deployment commands and audit evidence require the real backend and Diana integration.
 

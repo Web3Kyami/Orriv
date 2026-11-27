@@ -958,3 +958,4 @@ code {
   }
 }
 @media(max-width:599px) {.page-title {min-height:48px;}.policies-surface>.page-title {min-height:30px;}}
+.simple-record>*{min-width:0;overflow-wrap:anywhere;}.approval-row>span:first-child{min-width:0;overflow-wrap:anywhere;}.activity li{overflow-wrap:anywhere;}

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { WorkspaceShell } from "./WorkspaceShell";
+import { PolicyChangeForm, AddSignerForm } from "./GovernanceForms";
+import { ContractSetupForm } from "./ContractSetupForm";
 import {
   createDemoSession,
   validateDemoSession,
@@ -13,6 +15,9 @@ import {
   executeOperation,
   cancelOperation,
   getOperationQuorum,
+  getEligibleSignerCount,
+  getCandidateSignerKeys,
+  type ProposalInput,
   type DemoSession,
   type DemoOperation,
   type DemoRole,
@@ -31,10 +36,11 @@ const roles: Record<DemoRole, string> = {
   "signer-a": "Signer A",
   "signer-b": "Signer B",
   "signer-c": "Signer C",
+  "signer-d": "Signer D",
 };
 function title(action: DemoAction, contract: string) {
   const name = contract.startsWith("Application") ? "application" : "registry";
-  return action === "revokeSigner"
+  return action === "revokeSigner" || action === "addSigner"
     ? "Change signer eligibility"
     : action === "pause"
       ? `Pause ${name}`
@@ -54,7 +60,9 @@ function opStatus(state: DemoSession, op: DemoOperation, time: number) {
   )
     return "Stale";
   const threshold = getOperationQuorum(state, op.id)?.required ?? 3;
-  return op.approvals.length >= threshold ? "Quorum met" : "Awaiting approvals";
+  return getOperationQuorum(state, op.id)?.met
+    ? "Quorum met"
+    : "Awaiting approvals";
 }
 function statusColor(status: string) {
   return status === "Executed"
@@ -213,27 +221,35 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
   const [error, setError] = useState("");
   const [storageError, setStorageError] = useState("");
   const [time, setTime] = useState(0);
+  const [contractDraft, setContractDraft] = useState("");
   const page = segments[0] ?? "overview";
   const record = segments[1];
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(KEY);
+      let initial: DemoSession;
       if (raw) {
-        const saved = validateDemoSession(JSON.parse(raw));
-        if (!saved.ok) {
+        const restored = validateDemoSession(JSON.parse(raw));
+        if (!restored.ok) {
           setStorageError(
             "Your saved workspace could not be opened. Reset it to continue.",
           );
           return;
         }
-        setState(saved.state);
+        initial = restored.state;
+        sessionStorage.setItem(KEY, serializeDemoSession(initial));
       } else {
-        const seed = createDemoSession(crypto.randomUUID(), now());
-        sessionStorage.setItem(KEY, serializeDemoSession(seed));
-        setState(seed);
+        initial = createDemoSession(crypto.randomUUID(), now());
+        sessionStorage.setItem(KEY, serializeDemoSession(initial));
       }
+      setState(initial);
+      const addressDraft = sessionStorage.getItem(
+        "orriv:demo:contract-draft:v1",
+      );
+      if (addressDraft && addressDraft.length <= 256)
+        setContractDraft(addressDraft);
       const savedRole = sessionStorage.getItem(`${KEY}:role`);
-      if (savedRole && Object.hasOwn(roles, savedRole))
+      if (savedRole && initial.signers.some((s) => s.role === savedRole))
         setRole(savedRole as DemoRole);
     } catch {
       setStorageError(
@@ -277,11 +293,19 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
       setRole("executor");
       sessionStorage.setItem(`${KEY}:role`, "executor");
       sessionStorage.removeItem(DRAFT_KEY);
+      sessionStorage.removeItem("orriv:demo:policy-draft:v1");
+      sessionStorage.removeItem("orriv:demo:signer-draft:v1");
+      sessionStorage.removeItem("orriv:demo:contract-draft:v1");
+      setContractDraft("");
       setError("");
     }
   }
   function switchRole(next: string) {
-    if (!Object.hasOwn(roles, next)) return;
+    if (
+      !Object.hasOwn(roles, next) ||
+      (state && !state.signers.some((s) => s.role === next))
+    )
+      return;
     try {
       sessionStorage.setItem(`${KEY}:role`, next);
       setRole(next as DemoRole);
@@ -324,6 +348,26 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
       </WorkspaceShell>
     );
   const current = state;
+  const eligible = getEligibleSignerCount(current);
+  const identityName = (id: DemoRole) =>
+    current.signers.find((s) => s.role === id)?.label ?? roles[id];
+  const signerReference = (op: DemoOperation) =>
+    current.signers.find((s) => s.role === op.signerRole)
+      ?.publicKeyFingerprint ??
+    getCandidateSignerKeys(current).find((s) => s.role === op.signerRole)
+      ?.publicKeyFingerprint ??
+    "Key unavailable";
+  function proposeFromForm(input: ProposalInput) {
+    const result = proposeOperation(current, role, input, now());
+    if (!result.ok) {
+      setError(result.reason);
+      return false;
+    }
+    if (!save(result.state)) return false;
+    setError("");
+    router.push(`${BASE}/operations/${result.operation.id}`);
+    return true;
+  }
   const contractName = (id: ContractId) =>
     current.contracts.find((c) => c.id === id)!.name;
   const threshold = (op: DemoOperation) =>
@@ -563,7 +607,9 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
                 <div className="simple-record" key={p.action}>
                   <div>
                     <strong>{title(p.action, c.name)}</strong>
-                    <p className="muted">{p.threshold} of 3 approvals</p>
+                    <p className="muted">
+                      {p.threshold} of {eligible} approvals
+                    </p>
                   </div>
                   <ActionLink
                     to={`operations/new?contract=${c.id}&action=${p.action}`}
@@ -587,7 +633,11 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
     }
     return (
       <>
-        <PageTitle>Contracts</PageTitle>
+        <PageTitle
+          action={<ActionLink to="contracts/new">Add contract</ActionLink>}
+        >
+          Contracts
+        </PageTitle>
         <div className="records contract-records">
           <div className="record-head" aria-hidden="true">
             <span>Contract</span>
@@ -613,11 +663,16 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
                       current.operations.filter((op) => op.contractId === c.id)
                         .length
                     }{" "}
-                    {current.operations.filter(op=>op.contractId===c.id).length===1?"operation":"operations"}
+                    {current.operations.filter((op) => op.contractId === c.id)
+                      .length === 1
+                      ? "operation"
+                      : "operations"}
                   </span>
                 </div>
                 <span className="green desktop-cell">Verified</span>
-                <span className="record-status green mobile-authority">Verified</span>
+                <span className="record-status green mobile-authority">
+                  Verified
+                </span>
                 <span
                   className={`record-status desktop-cell ${c.paused ? "amber" : "green"}`}
                 >
@@ -655,19 +710,21 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
         <PageTitle
           action={
             !signers ? (
-              <ActionLink to="operations/new?contract=registry-contract&action=updatePolicy">
+              <ActionLink to="policies/change">
                 Propose policy change
               </ActionLink>
             ) : (
-              <ActionLink to="operations/new?contract=registry-contract&action=revokeSigner">
-                Propose signer change
-              </ActionLink>
+              <ActionLink to="signers/new">Add signer</ActionLink>
             )
           }
         >
           Policies &amp; signers
         </PageTitle>
-        <nav className="tabs tabs-toolbar" aria-label="Policies and signers" onKeyDown={switchTab}>
+        <nav
+          className="tabs tabs-toolbar"
+          aria-label="Policies and signers"
+          onKeyDown={switchTab}
+        >
           <Link
             aria-current={!signers ? "page" : undefined}
             href={`${BASE}/policies`}
@@ -735,19 +792,23 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
               <Link
                 className="record"
                 key={`${p.contractId}-${p.action}`}
-                href={`${BASE}/contracts/${p.contractId}`}
+                href={`${BASE}/policies/change?contract=${p.contractId}&operation=${p.action}`}
               >
                 <div>
                   <strong>{title(p.action, contractName(p.contractId))}</strong>
                   <span className="mobile-meta">
                     {contractName(p.contractId)}
                   </span>
-                  <span className="policy-mobile-threshold">{p.threshold} of 3</span>
+                  <span className="policy-mobile-threshold">
+                    {p.threshold} of {eligible}
+                  </span>
                 </div>
                 <span className="desktop-cell">
                   {contractName(p.contractId)}
                 </span>
-                <span className="desktop-cell">{p.threshold} of 3</span>
+                <span className="desktop-cell">
+                  {p.threshold} of {eligible}
+                </span>
                 <span className="desktop-cell">
                   {
                     current.signers.filter(
@@ -767,13 +828,7 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
           </div>
         )}
         <div className="mobile-policy-action">
-          <ActionLink
-            to={
-              signers
-                ? "operations/new?contract=registry-contract&action=revokeSigner"
-                : "operations/new?contract=registry-contract&action=updatePolicy"
-            }
-          >
+          <ActionLink to={signers ? "signers/new" : "policies/change"}>
             Propose change
           </ActionLink>
         </div>
@@ -818,25 +873,29 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
               <dt>Arguments</dt>
               <dd>
                 {op.action === "updatePolicy"
-                  ? `${op.policyAction}: ${op.requestedValue} of 3`
-                  : op.action === "revokeSigner"
-                    ? `${roles[op.signerRole!]} · ${current.signers.find((s) => s.role === op.signerRole)!.publicKeyFingerprint}`
+                  ? `${op.policyAction}: ${op.requestedValue} of ${eligible}`
+                  : op.action === "revokeSigner" || op.action === "addSigner"
+                    ? `${op.signerName ?? identityName(op.signerRole!)} · ${signerReference(op)}`
                     : "None"}
               </dd>
               <dt>Requested state</dt>
               <dd>
-                {op.action === "updatePolicy"
-                  ? `${op.requestedValue} of 3 approvals`
-                  : op.action === "revokeSigner"
-                    ? `${roles[op.signerRole!]} no longer eligible`
-                    : op.requestedValue
-                      ? "Paused"
-                      : "Active"}
+                {op.action === "addSigner"
+                  ? `${op.signerName} becomes eligible`
+                  : op.action === "updatePolicy"
+                    ? `${op.requestedValue} of ${eligible} approvals`
+                    : op.action === "revokeSigner"
+                      ? `${identityName(op.signerRole!)} no longer eligible`
+                      : op.requestedValue
+                        ? "Paused"
+                        : "Active"}
               </dd>
               <dt>Policy</dt>
-              <dd>{threshold(op)} of 3 eligible signers</dd>
+              <dd>
+                {threshold(op)} of {eligible} eligible signers
+              </dd>
               <dt>Signing identity</dt>
-              <dd>{roles[role]}</dd>
+              <dd>{identityName(role)}</dd>
               <dt>Expiry</dt>
               <dd>
                 {new Date(op.expiresAt * 1000)
@@ -915,13 +974,15 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
       ["pending", "executed"].includes(op.status);
     const approved = op.approvals.some((a) => a.role === role);
     const requested =
-      op.action === "revokeSigner"
-        ? `${roles[op.signerRole!]} no longer eligible`
-        : op.action === "updatePolicy"
-          ? `${op.requestedValue} of 3 approvals`
-          : op.requestedValue
-            ? "Paused"
-            : "Active";
+      op.action === "addSigner"
+        ? `${op.signerName} becomes eligible`
+        : op.action === "revokeSigner"
+          ? `${identityName(op.signerRole!)} no longer eligible`
+          : op.action === "updatePolicy"
+            ? `${op.requestedValue} of ${eligible} approvals`
+            : op.requestedValue
+              ? "Paused"
+              : "Active";
     return (
       <>
         <Link className="text-link back-link" href={`${BASE}/operations`}>
@@ -938,16 +999,22 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
               <dl className="dossier">
                 <dt>Current state</dt>
                 <dd className={c.paused ? "amber" : "green"}>
-                  {op.action === "revokeSigner"
-                    ? current.signers.find((s) => s.role === op.signerRole)
-                        ?.active
+                  {op.action === "addSigner"
+                    ? current.signers.some(
+                        (s) => s.role === op.signerRole && s.active,
+                      )
                       ? "Eligible"
-                      : "Revoked"
-                    : op.action === "updatePolicy"
-                      ? `${current.policies.find((p) => p.contractId === op.contractId && p.action === (op.policyAction ?? "pause"))?.threshold} of 3 approvals`
-                      : c.paused
-                        ? "Paused"
-                        : "Active"}
+                      : "Not eligible"
+                    : op.action === "revokeSigner"
+                      ? current.signers.find((s) => s.role === op.signerRole)
+                          ?.active
+                        ? "Eligible"
+                        : "Revoked"
+                      : op.action === "updatePolicy"
+                        ? `${current.policies.find((p) => p.contractId === op.contractId && p.action === (op.policyAction ?? "pause"))?.threshold} of ${eligible} approvals`
+                        : c.paused
+                          ? "Paused"
+                          : "Active"}
                 </dd>
                 <dt>Requested state</dt>
                 <dd>{requested}</dd>
@@ -1004,7 +1071,7 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
               <h2>Activity</h2>
               <ul className="activity">
                 <li>
-                  Proposal created · {roles[op.proposer]}
+                  Proposal created · {identityName(op.proposer)}
                   <time>
                     {new Date(op.createdAt * 1000)
                       .toISOString()
@@ -1014,7 +1081,7 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
                 </li>
                 {op.approvals.map((a) => (
                   <li key={a.role}>
-                    {roles[a.role]} approved
+                    {identityName(a.role)} approved
                     <time>
                       {new Date(a.at * 1000)
                         .toISOString()
@@ -1036,7 +1103,7 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
                 )}
                 {op.cancelledAt && (
                   <li>
-                    Cancelled · {roles[op.proposer]}
+                    Cancelled · {identityName(op.proposer)}
                     <time>
                       {new Date(op.cancelledAt * 1000)
                         .toISOString()
@@ -1252,7 +1319,46 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
   }
   let content: ReactNode;
   if (page === "overview" && !record) content = overview();
+  else if (page === "contracts" && record === "new")
+    content = (
+      <>
+        <ContractSetupForm
+          initialAddress={contractDraft}
+          onAddressChange={(value) => {
+            setContractDraft(value);
+            try {
+              sessionStorage.setItem("orriv:demo:contract-draft:v1", value);
+            } catch {
+              setError(
+                "Your address draft could not be saved. Keep this page open while editing.",
+              );
+            }
+          }}
+          onCancel={() => router.push(`${BASE}/contracts`)}
+          guideHref="/developers?returnTo=contracts/new"
+        />
+        <p className="feedback" role="status">
+          {error}
+        </p>
+      </>
+    );
   else if (page === "contracts") content = contracts();
+  else if (page === "policies" && record === "change")
+    content = (
+      <PolicyChangeForm
+        state={current}
+        onPropose={proposeFromForm}
+        error={error}
+      />
+    );
+  else if (page === "signers" && record === "new")
+    content = (
+      <AddSignerForm
+        state={current}
+        onPropose={proposeFromForm}
+        error={error}
+      />
+    );
   else if ((page === "policies" || page === "signers") && !record)
     content = policies();
   else if (page === "operations" && record === "new")
@@ -1295,8 +1401,9 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
       focused={focused}
       role={role}
       onRoleChange={switchRole}
+      roleOptions={current.signers.map((s) => ({ id: s.role, label: s.label }))}
       notice={
-        page !== "operations" && error ? (
+        !record && page !== "operations" && error ? (
           <p role="status" className="feedback">
             {error}
           </p>
@@ -1322,6 +1429,7 @@ function OperationForm({
   error: string;
 }) {
   const query = useSearchParams();
+  const eligible = getEligibleSignerCount(state);
   const [contract, setContract] = useState<ContractId>(
     query.get("contract") === "registry-contract"
       ? "registry-contract"
@@ -1331,9 +1439,12 @@ function OperationForm({
     (query.get("action") as DemoAction) || "unpause",
   );
   const [expiry, setExpiry] = useState("");
-  const [signerRole, setSignerRole] = useState<
-    "signer-a" | "signer-b" | "signer-c"
-  >("signer-c");
+  const [signerRole, setSignerRole] = useState<Exclude<DemoRole, "executor">>(
+    () =>
+      (state.signers.find((s) => s.role === "signer-c" && s.active)?.role ??
+        state.signers.find((s) => s.role !== "executor" && s.active)!
+          .role) as Exclude<DemoRole, "executor">,
+  );
   const [value, setValue] = useState("2");
   const [policyAction, setPolicyAction] = useState<DemoAction>("pause");
   const [review, setReview] = useState(false);
@@ -1344,12 +1455,23 @@ function OperationForm({
       ? {
           contractId: contract,
           action: "revokeSigner" as DemoAction,
-          threshold: 2,
+          threshold: state.currentGovernanceQuorum,
           version: state.contracts.find((c) => c.id === contract)!
             .policyVersion,
         }
       : (supported.find((p) => p.action === action) ?? supported[0]);
   const c = state.contracts.find((c) => c.id === contract)!;
+  const required =
+    selected.action === "revokeSigner"
+      ? state.currentGovernanceQuorum
+      : selected.action === "updatePolicy"
+        ? Math.max(
+            state.currentGovernanceQuorum,
+            state.policies.find(
+              (p) => p.contractId === contract && p.action === policyAction,
+            )?.threshold ?? state.currentGovernanceQuorum,
+          )
+        : selected.threshold;
   const [exactExpiry, setExactExpiry] = useState(0);
   const [draftReady, setDraftReady] = useState(false);
   useEffect(() => {
@@ -1364,14 +1486,21 @@ function OperationForm({
             d.action,
           ) &&
           ["", "60", "3600", "86400"].includes(d.expiry) &&
-          ["1", "2", "3"].includes(d.value) &&
-          ["signer-a", "signer-b", "signer-c"].includes(d.signerRole)
+          ["1", "2", "3", "4"].includes(d.value) &&
+          ["signer-a", "signer-b", "signer-c", "signer-d"].includes(
+            d.signerRole,
+          )
         ) {
           setContract(d.contract);
           setAction(d.action);
           setExpiry(d.expiry);
-          setValue(d.value);
-          setSignerRole(d.signerRole);
+          setValue(
+            Number(d.value) <= eligible
+              ? d.value
+              : String(Math.min(2, eligible)),
+          );
+          if (state.signers.some((s) => s.role === d.signerRole && s.active))
+            setSignerRole(d.signerRole);
           if (["pause", "unpause"].includes(d.policyAction))
             setPolicyAction(d.policyAction);
         }
@@ -1445,17 +1574,25 @@ function OperationForm({
             <dt>Arguments</dt>
             <dd>
               {selected.action === "updatePolicy"
-                ? `${policyAction}: ${value} of 3 approvals`
+                ? `${policyAction}: ${value} of ${eligible} approvals`
                 : selected.action === "revokeSigner"
                   ? `Revoke ${roles[signerRole]}`
                   : "None"}
             </dd>
             <dt>Current state</dt>
-            <dd>{c.paused ? "Paused" : "Active"}</dd>
+            <dd>
+              {selected.action === "updatePolicy"
+                ? `${state.policies.find((p) => p.contractId === contract && p.action === policyAction)?.threshold} of ${eligible} approvals`
+                : selected.action === "revokeSigner"
+                  ? "Eligible"
+                  : c.paused
+                    ? "Paused"
+                    : "Active"}
+            </dd>
             <dt>Requested state</dt>
             <dd>
               {selected.action === "updatePolicy"
-                ? `${value} of 3 approvals`
+                ? `${value} of ${eligible} approvals`
                 : selected.action === "revokeSigner"
                   ? `${roles[signerRole]} no longer eligible`
                   : selected.action === "pause"
@@ -1463,7 +1600,9 @@ function OperationForm({
                     : "Active"}
             </dd>
             <dt>Approvals required</dt>
-            <dd>{selected.threshold} of 3</dd>
+            <dd>
+              {required} of {eligible}
+            </dd>
             <dt>Expiry</dt>
             <dd>
               {new Date(exactExpiry * 1000)
@@ -1582,9 +1721,13 @@ function OperationForm({
                     value={value}
                     onChange={(e) => setValue(e.target.value)}
                   >
-                    <option value="1">1 of 3</option>
-                    <option value="2">2 of 3</option>
-                    <option value="3">3 of 3</option>
+                    {Array.from({ length: eligible }, (_, i) => i + 1).map(
+                      (n) => (
+                        <option key={n} value={n}>
+                          {n} of {eligible}
+                        </option>
+                      ),
+                    )}
                   </select>
                 </label>
               </>
@@ -1615,12 +1758,12 @@ function OperationForm({
               <span>Arguments</span>
               <span>
                 {selected.action === "updatePolicy"
-                  ? `${value} of 3 approvals`
+                  ? `${value} of ${eligible} approvals`
                   : "None"}
               </span>
             </div>
             <p className="mobile-policy">
-              Requires {selected.threshold} of 3 approvals
+              Requires {required} of {eligible} approvals
             </p>
             <div className="actions">
               <button className="button" type="submit" disabled={!expiry}>
@@ -1633,14 +1776,16 @@ function OperationForm({
           </form>
           <section>
             <h2>Policy</h2>
-            <p className="threshold">{selected.threshold} of 3 approvals</p>
+            <p className="threshold">
+              {required} of {eligible} approvals
+            </p>
             <p className={c.paused ? "amber" : "green"}>
               Current state: {c.paused ? "Paused" : "Active"}
             </p>
             <p className="guide-line">
               Requested state:{" "}
               {selected.action === "updatePolicy"
-                ? `${value} of 3 approvals`
+                ? `${value} of ${eligible} approvals`
                 : selected.action === "revokeSigner"
                   ? `${roles[signerRole]} no longer eligible`
                   : selected.action === "pause"

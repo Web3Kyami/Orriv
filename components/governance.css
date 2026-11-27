@@ -1,0 +1,127 @@
+.governance-back {
+  margin-top: -32px;
+}
+.governance-title {
+  margin-bottom: 48px;
+}
+.governance-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+  gap: min(13vw, 192px);
+}
+.governance-form {
+  gap: 20px;
+}
+.governance-form label {
+  line-height: 16px;
+}
+.governance-form > .actions {
+  margin-top: 12px;
+}
+.governance-comparison h2 {
+  font-size: 18px;
+  line-height: 24px;
+}
+.governance-comparison p {
+  font-size: 16px;
+  line-height: 24px;
+}
+.governance-review {
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 20px;
+  max-width: 760px;
+}
+.governance-review-content {
+  max-width: 760px;
+}
+.governance-consequence {
+  margin-top: 32px;
+  line-height: 24px;
+}
+.governance-review-content > .actions {
+  margin-top: 32px;
+}
+.governance-review-content .technical {
+  margin-top: 20px;
+}
+.governance-mobile-summary {
+  display: none;
+}
+.signer-add-form > .signer-form-actions {
+  margin-top: 44px;
+}
+.signer-registration-note {
+  font-size: 14px;
+  line-height: 24px;
+}
+@media (min-width: 600px) and (max-width: 1199px) {
+  .governance-grid {
+    gap: 48px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+@media (max-width: 850px) and (min-width: 600px) {
+  .governance-grid {
+    grid-template-columns: 1fr;
+  }
+  .governance-comparison {
+    display: none;
+  }
+  .governance-mobile-summary {
+    display: grid;
+    gap: 16px;
+  }
+}
+@media (max-width: 599px) {
+  .governance-title {
+    margin-bottom: 64px;
+  }
+  .governance-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .governance-form {
+    gap: 28px;
+  }
+  .governance-form label {
+    line-height: 20px;
+  }
+  .governance-form > .actions {
+    margin-top: 4px;
+  }
+  .governance-comparison {
+    display: none;
+  }
+  .governance-mobile-summary {
+    display: grid;
+    gap: 16px;
+    line-height: 24px;
+    margin-top: 8px;
+  }
+  .governance-mobile-summary .plum {
+    color: var(--plum);
+    font-weight: 600;
+  }
+  .governance-review {
+    grid-template-columns: 1fr;
+    row-gap: 4px;
+  }
+  .governance-review dd {
+    margin-bottom: 24px;
+  }
+  .governance-review-content {
+    margin-top: -40px;
+  }
+  .governance-consequence {
+    margin-top: 8px;
+  }
+  .signer-add-form > .signer-form-actions {
+    margin-top: 28px;
+  }
+}
+@media(min-width:600px){.governance-back{display:flex;width:fit-content;}.governance-grid{gap:clamp(48px,13.4vw,192px);}}
+@media(min-width:600px) and (max-width:1199px){.governance-grid{gap:48px;}}
+
+@media (max-width: 599px) {
+  .policy-change-form > .actions > .secondary { display: none; }
+}

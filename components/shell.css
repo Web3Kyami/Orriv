@@ -597,3 +597,6 @@
  .workspace-role-button {gap:4px;}
  .workspace-role-value {font-size:12px;}
 }
+.workspace-role-copy{min-width:0;flex:1;}.workspace-role-option>span:first-child{min-width:0;overflow-wrap:anywhere;}
+.workspace-role-value{min-width:0;}
+@media(max-width:599px){.workspace-mobile-brand .workspace-role-button{max-width:min(44vw,180px);}.workspace-mobile-brand .workspace-role-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}}

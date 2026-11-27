@@ -1,7 +1,21 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-export default function DevelopersPage() {
+export default async function DevelopersPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ returnTo?: string }>;
+}) {
   if (process.env.NODE_ENV === "production") notFound();
+  const requested = (await searchParams).returnTo;
+  const destinations: Record<string, string> = {
+    "contracts/new": "/demo/w/northstar/contracts/new",
+    contracts: "/demo/w/northstar/contracts",
+    developers: "/demo/w/northstar/developers",
+  };
+  const returnHref =
+    requested && Object.hasOwn(destinations, requested)
+      ? destinations[requested]
+      : "/";
   return (
     <>
       <Link className="entry-brand" href="/">
@@ -9,7 +23,7 @@ export default function DevelopersPage() {
         orriv
       </Link>
       <main className="public-guide">
-        <Link className="text-link" href="/">
+        <Link className="text-link" href={returnHref}>
           Back
         </Link>
         <h1>Developer quickstart</h1>

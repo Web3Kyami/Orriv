@@ -1,0 +1,99 @@
+.contract-setup {
+  width: 100%;
+  max-width: 760px;
+}
+.contract-setup-heading {
+  margin: -4px 0 52px;
+}
+.contract-back {
+  min-height: 36px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.contract-back-mobile {
+  display: none;
+}
+.contract-setup-heading h1 {
+  margin-top: 12px;
+}
+.contract-setup-heading .contract-back {
+  margin: 0;
+}
+.contract-setup-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 520px;
+}
+.contract-setup-form label {
+  font-size: 14px;
+  line-height: 20px;
+}
+.contract-setup-form input {
+  width: 100%;
+  min-height: 44px;
+  font-size: 15px;
+}
+.contract-setup-form input[aria-invalid="true"] {
+  border-color: var(--red);
+}
+.contract-setup-hint,
+.contract-setup-error {
+  font-size: 14px;
+  line-height: 21px;
+}
+.contract-setup-hint {
+  color: var(--muted);
+}
+.contract-setup-error {
+  color: var(--red);
+}
+.contract-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+}
+.contract-guide {
+  font-weight: 600;
+}
+@media (max-width: 599px) {
+  .contract-setup-heading {
+    margin: 0 0 60px;
+  }
+  .contract-back {
+    min-height: 48px;
+    gap: 8px;
+    padding-left: 4px;
+    color: var(--plum);
+    font-size: 16px;
+  }
+  .contract-back-desktop {
+    display: none;
+  }
+  .contract-back-mobile {
+    display: inline;
+  }
+  .contract-setup-heading h1 {
+    margin-top: 16px;
+    font-size: 24px;
+    line-height: 30px;
+  }
+  .workspace-shell.is-focused .contract-setup-heading h1 {
+    margin-top: 100px;
+  }
+  .contract-setup-form label {
+    font-size: 14px;
+  }
+  .contract-setup-form input {
+    min-height: 48px;
+    font-size: 16px;
+  }
+  .contract-setup-actions {
+    margin-top: 16px;
+  }
+}
+@media(min-width:600px){.contract-setup-heading{margin:0 0 76px;}.contract-back{display:flex;width:fit-content;min-height:44px;margin-top:-32px;}.contract-setup-heading h1{margin-top:12px;}}
+@media(max-width:599px){.workspace-shell.is-focused .contract-setup-heading{padding-top:0;margin:0 0 64px;}.workspace-shell.is-focused .contract-setup-heading h1{margin-top:0;}}
