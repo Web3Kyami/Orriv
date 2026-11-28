@@ -12,6 +12,12 @@ import {
   type DemoSession,
   type ProposalInput,
 } from "../frontend/demo-model";
+import {
+  GovernanceReviewView,
+  PolicyFieldsView,
+  SignerFieldsView,
+  type GovernanceReviewRow,
+} from "./GovernanceViews";
 import "./governance.css";
 
 const BASE = "/demo/w/northstar";
@@ -191,127 +197,77 @@ export function PolicyChangeForm({ state, onPropose, error }: FormProps) {
         <h1>{review ? "Review policy change" : "Propose policy change"}</h1>
       </div>
       {review ? (
-        <div className="governance-review-content">
-          <dl className="dossier governance-review">
-            <dt>Contract</dt>
-            <dd>{target.name}</dd>
-            <dt>Operation</dt>
-            <dd>{actionName(selected.action, target.name)}</dd>
-            <dt>Current threshold</dt>
-            <dd>
-              {selected.threshold} of {eligible}
-            </dd>
-            <dt>Requested threshold</dt>
-            <dd>
-              {review.value} of {eligible}
-            </dd>
-          </dl>
-          <p className="governance-consequence amber">
-            Existing approvals may become invalid when the policy changes.
-          </p>
-          <ReviewTechnical
-            input={review}
-            required={Math.max(
-              review.expectedGovernanceQuorum ?? 2,
-              selected.threshold,
-            )}
-          />
-          <div className="actions">
+        <GovernanceReviewView
+          rows={[
+            { label: "Contract", value: target.name },
+            { label: "Operation", value: actionName(selected.action, target.name) },
+            { label: "Current threshold", value: `${selected.threshold} of ${eligible}` },
+            { label: "Requested threshold", value: `${review.value} of ${eligible}` },
+          ] satisfies readonly GovernanceReviewRow[]}
+          consequence="Existing approvals may become invalid when the policy changes."
+          technical={
+            <ReviewTechnical
+              input={review}
+              required={Math.max(
+                review.expectedGovernanceQuorum ?? 2,
+                selected.threshold,
+              )}
+            />
+          }
+          actions={
             <button className="button" disabled={submitted} onClick={create}>
               Create proposal
             </button>
-          </div>
-        </div>
+          }
+        />
       ) : (
-        <div className="governance-grid">
-          <form className="form-stack governance-form policy-change-form" onChange={() => setDraftError("")} onSubmit={showReview}>
-            <label>
-              Contract
-              <select
-                value={contract}
-                onChange={(e) => {
-                  const id = e.target.value as ContractId;
-                  setContract(id);
-                  const first = state.policies.find(
-                    (p) => p.contractId === id,
-                  )!;
-                  setOperation(first.action);
-                  setThreshold(suggestedThreshold(first, eligible));
-                }}
-              >
-                {state.contracts
-                  .slice()
-                  .reverse()
-                  .map((c) => (
-                    <option value={c.id} key={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label>
-              Operation
-              <select
-                value={selected.action}
-                onChange={(e) => {
-                  const action = e.target.value as DemoAction;
-                  setOperation(action);
-                  const p = supported.find((p) => p.action === action)!;
-                  setThreshold(suggestedThreshold(p, eligible));
-                }}
-              >
-                {supported.map((p) => (
-                  <option key={p.action} value={p.action}>
-                    {actionName(p.action, target.name)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Required approvals
-              <select
-                value={threshold}
-                onChange={(e) => setThreshold(Number(e.target.value))}
-              >
-                {Array.from({ length: eligible }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n} disabled={n < minimum}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="governance-mobile-summary">
-              <p>
-                Current: {selected.threshold} of {eligible}
-              </p>
-              <p className="plum">
-                Requested: {threshold} of {eligible}
-              </p>
-            </div>
-            <div className="actions">
+        <PolicyFieldsView
+          contract={contract}
+          contracts={state.contracts.slice().reverse().map((item) => ({
+            value: item.id,
+            label: item.name,
+          }))}
+          operation={selected.action}
+          operations={supported.map((item) => ({
+            value: item.action,
+            label: actionName(item.action, target.name),
+          }))}
+          threshold={threshold}
+          thresholds={Array.from({ length: eligible }, (_, index) => ({
+            value: index + 1,
+            disabled: index + 1 < minimum,
+          }))}
+          currentSummary={`Current: ${selected.threshold} of ${eligible}`}
+          proposedSummary={`Requested: ${threshold} of ${eligible}`}
+          currentComparison={`${selected.threshold} of ${eligible} eligible signers`}
+          proposedComparison={`${threshold} of ${eligible} eligible signers`}
+          actions={
+            <>
               <button className="button" type="submit" disabled={!valid}>
                 Review policy change
               </button>
               <Link className="button secondary" href={`${BASE}/policies`}>
                 Cancel
               </Link>
-            </div>
-          </form>
-          <aside className="governance-comparison">
-            <section>
-              <h2>Current policy</h2>
-              <p>
-                {selected.threshold} of {eligible} eligible signers
-              </p>
-            </section>
-            <section>
-              <h2>Proposed policy</h2>
-              <p>
-                {threshold} of {eligible} eligible signers
-              </p>
-            </section>
-          </aside>
-        </div>
+            </>
+          }
+          onContractChange={(value) => {
+            const id = value as ContractId;
+            setContract(id);
+            const first = state.policies.find((p) => p.contractId === id)!;
+            setOperation(first.action);
+            setThreshold(suggestedThreshold(first, eligible));
+          }}
+          onOperationChange={(value) => {
+            const action = value as DemoAction;
+            setOperation(action);
+            const policy = supported.find((item) => item.action === action)!;
+            setThreshold(suggestedThreshold(policy, eligible));
+          }}
+          onThresholdChange={setThreshold}
+          onSubmit={showReview}
+          onChange={() => setDraftError("")}
+        />
       )}
       <p className="feedback" role="status">
         {error || draftError}
@@ -453,84 +409,63 @@ export function AddSignerForm({ state, onPropose, error }: FormProps) {
         <h1>{review ? "Review signer change" : "Add signer"}</h1>
       </div>
       {review ? (
-        <div className="governance-review-content">
-          <dl className="dossier governance-review">
-            <dt>Registered identity</dt>
-            <dd>{review.signerName}</dd>
-            <dt>Registered key</dt>
-            <dd>
-              <code>{candidate?.publicKeyFingerprint}</code>
-            </dd>
-            <dt>Change</dt>
-            <dd>Add eligible signer</dd>
-            <dt>Policy</dt>
-            <dd>Workspace governance</dd>
-          </dl>
-          <p className="governance-consequence amber">
-            This change requires independent approvals.
-          </p>
-          <ReviewTechnical
-            input={review}
-            required={review.expectedGovernanceQuorum ?? 2}
-          />
-          <div className="actions">
+        <GovernanceReviewView
+          rows={[
+            { label: "Registered identity", value: review.signerName },
+            {
+              label: "Registered key",
+              value: <code>{candidate?.publicKeyFingerprint}</code>,
+            },
+            { label: "Change", value: "Add eligible signer" },
+            { label: "Policy", value: "Workspace governance" },
+          ] satisfies readonly GovernanceReviewRow[]}
+          consequence="This change requires independent approvals."
+          technical={
+            <ReviewTechnical
+              input={review}
+              required={review.expectedGovernanceQuorum ?? 2}
+            />
+          }
+          actions={
+            <>
             <button className="button" disabled={submitted} onClick={create}>
               Create proposal
             </button>
             <Link className="button secondary" href={`${BASE}/signers`}>
               Cancel
             </Link>
-          </div>
-        </div>
+            </>
+          }
+        />
       ) : (
-        <form
-          onChange={() => setDraftError("")}
-          className="form-stack governance-form signer-add-form"
-          onSubmit={showReview}
-        >
-          <label>
-            <span id="identity-name-label">Identity name</span>
-            <input
-              aria-labelledby="identity-name-label"
-              maxLength={64}
-              value={name}
-              aria-invalid={!!nameError}
-              aria-describedby={nameError ? "identity-name-error" : undefined}
-              onChange={(e) => {
-                setName(e.target.value);
-                setNameError("");
-              }}
-              onBlur={validateName}
-            />
-            {nameError && (
-              <span id="identity-name-error" className="red" role="alert">
-                {nameError}
-              </span>
-            )}
-          </label>
-          <label>
-            Registered key
-            <select value={key} onChange={(e) => setKey(e.target.value)}>
-              <option value="">Select registered key</option>
-              {candidates.map((c) => (
-                <option key={c.role} value={c.role}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="actions signer-form-actions">
+        <SignerFieldsView
+          identityName={name}
+          registeredKey={key}
+          candidates={candidates.map((candidate) => ({
+            value: candidate.role,
+            label: candidate.label,
+          }))}
+          nameError={nameError}
+          registrationNote="Registration must be verified before eligibility changes."
+          actions={
+            <>
             <button className="button" type="submit" disabled={!valid}>
               Review signer change
             </button>
             <Link className="button secondary" href={`${BASE}/signers`}>
               Cancel
             </Link>
-          </div>
-          <p className="muted signer-registration-note">
-            Registration must be verified before eligibility changes.
-          </p>
-        </form>
+            </>
+          }
+          onNameChange={(value) => {
+            setName(value);
+            setNameError("");
+          }}
+          onNameBlur={validateName}
+          onRegisteredKeyChange={setKey}
+          onSubmit={showReview}
+          onChange={() => setDraftError("")}
+        />
       )}
       <p className="feedback" role="status">
         {error || draftError}

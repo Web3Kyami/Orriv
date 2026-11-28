@@ -14,3 +14,4 @@ cache/
 broadcast/
 /spike/
 *.tsbuildinfo
+/app/frontend-qa-private/

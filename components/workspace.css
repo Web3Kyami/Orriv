@@ -1038,3 +1038,6 @@ code {
 }
 @media(max-width:599px) {.page-title {min-height:48px;}.policies-surface>.page-title {min-height:30px;}}
 .simple-record>*{min-width:0;overflow-wrap:anywhere;}.approval-row>span:first-child{min-width:0;overflow-wrap:anywhere;}.activity li{overflow-wrap:anywhere;}
+@media (min-width:600px){.back-link{display:flex;}}
+
+.contract-reference-copy { min-width: 44px; justify-content: center; margin-left: 8px; }

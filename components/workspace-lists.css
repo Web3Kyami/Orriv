@@ -1,0 +1,117 @@
+.workspace-signer-records {
+  margin-left: -12px;
+  margin-right: -12px;
+}
+
+.workspace-signer-head,
+.workspace-signer-summary {
+  display: grid;
+  grid-template-columns: 27% 25% 1fr 72px;
+  gap: 20px;
+  align-items: center;
+  padding: 0 12px;
+}
+
+.workspace-signer-head {
+  min-height: 36px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  background: var(--rail);
+  font-size: 14px;
+}
+
+.workspace-signer-record {
+  margin-bottom: 6px;
+}
+
+.workspace-signer-summary {
+  min-height: 52px;
+  border-radius: 6px;
+  font-size: 15px;
+  line-height: 20px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.workspace-signer-summary::-webkit-details-marker {
+  display: none;
+}
+
+.workspace-signer-summary > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace-signer-summary strong {
+  font-weight: 600;
+}
+
+.workspace-signer-view {
+  display: inline-flex;
+  width: 40px;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--selection);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.workspace-signer-mobile-meta {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .workspace-signer-record:not([open]) > .workspace-signer-summary:hover,
+  .workspace-signer-record[open] > .workspace-signer-summary:hover {
+    background: var(--selection);
+  }
+}
+
+@media (max-width: 1100px) and (min-width: 600px) {
+  .workspace-signer-head,
+  .workspace-signer-summary {
+    grid-template-columns: 32% 27% 1fr 72px;
+    gap: 12px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 599px) {
+  .workspace-signer-records {
+    margin: 0 -8px;
+  }
+
+  .workspace-signer-head,
+  .workspace-signer-key-status,
+  .workspace-signer-operations,
+  .workspace-signer-view {
+    display: none;
+  }
+
+  .workspace-signer-summary {
+    display: block;
+    min-height: 72px;
+    padding: 10px 12px;
+    font-size: 16px;
+    line-height: 24px;
+  }
+
+  .workspace-signer-summary strong {
+    display: block;
+  }
+
+  .workspace-signer-mobile-meta {
+    display: block;
+    font-size: 14px;
+    line-height: 20px;
+  }
+}
+.workspace-signer-summary{transition:background-color 120ms cubic-bezier(.55,0,1,.45);}
+@media(hover:hover) and (pointer:fine){.workspace-signer-summary:hover{transition-duration:150ms;transition-timing-function:cubic-bezier(.32,.72,0,1);}}
+.workspace-signer-summary:active{background:#d8cecb;transition-duration:90ms;}
+@media(prefers-reduced-motion:reduce){.workspace-signer-summary{transition:none;}}
+.records .record .chevron{width:18px;height:18px;}

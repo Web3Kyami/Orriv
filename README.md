@@ -19,6 +19,8 @@ Run `npm run typecheck`, `npm run test:frontend`, and `npm run build`. Model tes
 
 The workspace includes persistent responsive navigation, filtered-list return with scroll and focus recovery, proposal review, distinct signer approvals, executor actions, lifecycle history, policy and signer governance, dedicated policy and registered signer forms, contract address validation with honest verification-unavailable recovery, and reset. Dialogs support keyboard containment, safe cancellation and reduced motion. Simulation outcomes are local state changes. They are not blockchain receipts, hashes, or evidence of a deployed application.
 
-Live onboarding, target linking, provider signing, scoped execution, authenticated APIs, verified deployment commands and audit evidence require the real backend and Diana integration.
+Reusable presentation components also cover connection and access states, workspace setup, nullable workspace records, loading and stale reads, exact approval review, pending or unknown submission, and receipt plus target-state verification. They accept caller-supplied evidence and actions. The demo uses shared workspace and form views while retaining its own state controllers. Missing data stays unverified; a confirmed receipt alone never displays verified execution.
+
+Live onboarding, target linking, provider signing, scoped execution, authenticated APIs, verified deployment commands and audit evidence require the real backend and Diana integration. Setup callbacks must provide an authorized workspace and reconcile ambiguous creation before retrying; durable duplicate prevention requires the backend's creation ledger. Live shell context and network labels must come from verified application state. Prepared components do not enable live routes or establish these integrations.
 
 Font and icon licenses and attribution are in `public/licenses/`.

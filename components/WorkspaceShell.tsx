@@ -62,26 +62,88 @@ const demoRoles = [
   { id: "signer-c", label: "Signer C" },
 ];
 
-export type WorkspaceShellProps = PropsWithChildren<{
+type WorkspaceShellCommonProps = PropsWithChildren<{
   activeDestination: string;
   focused: boolean;
-  role: string;
-  onRoleChange: (role: string) => void;
   notice?: React.ReactNode;
-  roleOptions?: Array<{ id: string; label: string }>;
 }>;
 
-export function WorkspaceShell({
-  activeDestination,
-  focused,
-  role,
-  onRoleChange,
-  notice,
-  roleOptions = demoRoles,
-  children,
-}: WorkspaceShellProps) {
-  const [dialog, setDialog] = useState<"more" | "role" | null>(null);
-  const [dialogContent, setDialogContent] = useState<"more" | "role">("role");
+export type DemoWorkspaceShellProps = WorkspaceShellCommonProps & {
+  mode?: "demo";
+  role: string;
+  onRoleChange: (role: string) => void;
+  roleOptions?: Array<{ id: string; label: string }>;
+  workspaceName?: never;
+  basePath?: never;
+  identityLabel?: never;
+  verifiedNetworkLabel?: never;
+  onDisconnect?: never;
+};
+
+export type LiveWorkspaceShellProps = WorkspaceShellCommonProps & {
+  mode: "live";
+  workspaceName: string;
+  basePath: string;
+  identityLabel: string;
+  verifiedNetworkLabel?: string;
+  onDisconnect?: () => void;
+  role?: never;
+  onRoleChange?: never;
+  roleOptions?: never;
+};
+
+export type WorkspaceShellProps = DemoWorkspaceShellProps | LiveWorkspaceShellProps;
+
+function isValidLiveContext(props: LiveWorkspaceShellProps) {
+  return (
+    typeof props.workspaceName === "string" && props.workspaceName.trim().length > 0 &&
+    typeof props.identityLabel === "string" && props.identityLabel.trim().length > 0 &&
+    typeof props.basePath === "string" &&
+    /^\/app\/w\/[A-Za-z0-9_-]+$/.test(props.basePath)
+  );
+}
+
+function LiveIdentityDetails({ label, onDisconnect, showCaption = true }: { label: string; onDisconnect?: () => void; showCaption?: boolean }) {
+  return (
+    <div className="workspace-live-identity">
+      {showCaption ? <span className="workspace-role-caption">Connected identity</span> : null}
+      <span className="workspace-live-identity-value" title={label}>{label}</span>
+      {onDisconnect ? (
+        <button className="workspace-identity-disconnect" type="button" onClick={onDisconnect}>
+          Disconnect
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function LiveDisconnectAction({ onDisconnect }: { onDisconnect?: () => void }) {
+  if (!onDisconnect) return null;
+  return (
+    <div className="workspace-live-disconnect-row">
+      <button className="workspace-identity-disconnect" type="button" onClick={onDisconnect}>
+        Disconnect
+      </button>
+    </div>
+  );
+}
+
+export function WorkspaceShell(props: WorkspaceShellProps) {
+  const activeDestination = props.activeDestination;
+  const focused = props.focused;
+  const notice = props.notice;
+  const children = props.children;
+  const liveProps = props.mode === "live" ? props : null;
+  const demoProps = props.mode === "live" ? null : props;
+  const isLive = liveProps !== null;
+  const workspaceBase = liveProps?.basePath ?? WORKSPACE;
+  const workspaceTitle = liveProps?.workspaceName ?? "Northstar Protocol";
+  const identityLabel = liveProps?.identityLabel;
+  const roleOptions = demoProps ? demoProps.roleOptions ?? demoRoles : [];
+  const role = demoProps?.role;
+  const onRoleChange = demoProps?.onRoleChange;
+  const [dialog, setDialog] = useState<"more" | "role" | "identity" | null>(null);
+  const [dialogContent, setDialogContent] = useState<"more" | "role" | "identity">("role");
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -91,9 +153,8 @@ export function WorkspaceShell({
     if (!dialog && element.open) closeDialogElement(element);
   }, [dialog]);
 
-  const orderedRoles = [...roleOptions.filter((option) => option.id === "executor"), ...roleOptions.filter((option) => option.id !== "executor")];
-  const selectedRole =
-    roleOptions.find((item) => item.id === role)?.label ?? role;
+  const orderedRoles = isLive ? [] : [...roleOptions.filter((option) => option.id === "executor"), ...roleOptions.filter((option) => option.id !== "executor")];
+  const selectedRole = isLive ? "" : roleOptions.find((item) => item.id === role)?.label ?? role ?? "";
   const currentDestination = activeDestination
     .toLowerCase()
     .split(/[/?#]/)
@@ -107,8 +168,8 @@ export function WorkspaceShell({
     normalizedDestination === "developers" ||
     normalizedDestination === "settings";
 
-  function openDialog(next: "more" | "role", trigger?: HTMLElement) {
-    if (next === "role" && trigger && dialogRef.current) {
+  function openDialog(next: "more" | "role" | "identity", trigger?: HTMLElement) {
+    if (next !== "more" && trigger && dialogRef.current) {
       const rect = trigger.getBoundingClientRect();
       dialogRef.current.style.setProperty("--role-left", `${Math.max(8, Math.min(rect.left, window.innerWidth - 232))}px`);
       dialogRef.current.style.setProperty("--role-bottom", `${window.innerHeight - rect.top + 8}px`);
@@ -123,11 +184,13 @@ export function WorkspaceShell({
   }
 
   function chooseRole(nextRole: string) {
+    if (isLive || !onRoleChange) return;
     onRoleChange(nextRole);
     closeDialog();
   }
 
-  const rolePicker = (
+  const liveContextValid = !liveProps || isValidLiveContext(liveProps);
+  const rolePicker = !isLive ? (
     <button
       className="workspace-role-button"
       type="button"
@@ -147,14 +210,40 @@ export function WorkspaceShell({
         aria-hidden="true"
       />
     </button>
-  );
+  ) : null;
+
+  const identityPicker = liveProps ? (
+    <button
+      className="workspace-role-button workspace-identity-button"
+      type="button"
+      title={identityLabel}
+      aria-label={`Connected identity: ${identityLabel}`}
+      aria-haspopup="dialog"
+      aria-expanded={dialog === "identity"}
+      onClick={(event) => openDialog("identity", event.currentTarget)}
+    >
+      <span className="workspace-role-value">Connected identity</span>
+      <Image src="/icons/caret-down.svg" width={16} height={16} alt="" aria-hidden="true" />
+    </button>
+  ) : null;
+
+  if (!liveContextValid) {
+    return (
+      <div className="workspace-shell workspace-shell-invalid" role="alert">
+        <main className="workspace-invalid-context">
+          <h1>Workspace unavailable</h1>
+          <p>Workspace information is missing or invalid.</p>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className={`workspace-shell${focused ? " is-focused" : ""}`}>
       <aside className="workspace-rail" aria-label="Workspace navigation">
         <Link
           className="workspace-brand"
-          href={`${WORKSPACE}/overview`}
+          href={`${workspaceBase}/overview`}
           aria-label="Orriv workspace overview"
         >
           <Image
@@ -167,13 +256,13 @@ export function WorkspaceShell({
           <span>orriv</span>
         </Link>
 
-        <div className="workspace-name">Northstar Protocol</div>
+        <div className="workspace-name" title={workspaceTitle}>{workspaceTitle}</div>
 
         <nav className="workspace-desktop-nav" aria-label="Main navigation">
           {destinations.map((item) => (
             <Link
               className="workspace-nav-link"
-              href={`${WORKSPACE}/${item.path}`}
+              href={`${workspaceBase}/${item.path}`}
               key={item.id}
               aria-current={
                 normalizedDestination === item.id ? "page" : undefined
@@ -191,7 +280,7 @@ export function WorkspaceShell({
           ))}
         </nav>
 
-        <div className="workspace-rail-bottom">{rolePicker}</div>
+        <div className="workspace-rail-bottom">{isLive ? identityPicker : rolePicker}</div>
       </aside>
 
       <div className="workspace-stage">
@@ -199,7 +288,7 @@ export function WorkspaceShell({
           <div className="workspace-mobile-brand">
             <Link
               className="workspace-brand"
-              href={`${WORKSPACE}/overview`}
+              href={`${workspaceBase}/overview`}
               aria-label="Orriv workspace overview"
             >
               <Image
@@ -211,10 +300,10 @@ export function WorkspaceShell({
               />
               <span>orriv</span>
             </Link>
-            {focused ? rolePicker : null}
+            {focused ? (isLive ? identityPicker : rolePicker) : null}
           </div>
-          <p className="workspace-simulation">
-            Simulation · No on-chain transactions
+          <p className={`workspace-environment${isLive ? " is-live" : ""}`}>
+            {isLive ? liveProps?.verifiedNetworkLabel?.trim() || "Live workspace" : "Simulation · No on-chain transactions"}
           </p>
         </header>
 
@@ -226,7 +315,7 @@ export function WorkspaceShell({
             {mobileTabs.map((item) => (
               <Link
                 className="workspace-mobile-tab"
-                href={`${WORKSPACE}/${item.path}`}
+                href={`${workspaceBase}/${item.path}`}
                 key={item.id}
                 aria-current={
                   normalizedDestination === item.id ? "page" : undefined
@@ -269,7 +358,7 @@ export function WorkspaceShell({
       </div>
 
       <dialog
-        className={`workspace-dialog${dialogContent === "role" ? " role-dialog" : ""}`}
+        className={`workspace-dialog${dialogContent === "role" ? " role-dialog" : dialogContent === "identity" ? " identity-dialog" : ""}`}
         onClick={(event) => {
           if (event.target !== event.currentTarget) return;
           const rect = event.currentTarget.getBoundingClientRect();
@@ -285,7 +374,7 @@ export function WorkspaceShell({
       >
         <div className="workspace-dialog-header">
           <h2 id="workspace-dialog-title">
-            {dialogContent === "more" ? "More" : "Switch identity"}
+            {dialogContent === "more" ? "More" : dialogContent === "role" ? "Switch identity" : "Connected identity"}
           </h2>
           <button
             className="workspace-dialog-close button secondary"
@@ -299,12 +388,13 @@ export function WorkspaceShell({
 
         {dialogContent === "more" ? (
           <div className="workspace-dialog-list">
+            {isLive ? <LiveIdentityDetails label={identityLabel ?? ""} /> : null}
             {destinations
               .filter((item) => !item.mobile)
               .map((item) => (
                 <Link
                   className="workspace-more-link"
-                  href={`${WORKSPACE}/${item.path}`}
+                  href={`${workspaceBase}/${item.path}`}
                   key={item.id}
                   onClick={closeDialog}
                   aria-current={
@@ -321,25 +411,29 @@ export function WorkspaceShell({
                   <span>{item.label}</span>
                 </Link>
               ))}
-            <div className="workspace-role-options" aria-label="Selected role">
-              <span className="workspace-role-caption">Selected role</span>
-              {orderedRoles.map((option) => (
-                <button
-                  className="workspace-role-option"
-                  type="button"
-                  key={option.id}
-                  aria-pressed={role === option.id}
-                  onClick={() => chooseRole(option.id)}
-                >
-                  <span>{option.label}</span>
-                  {role === option.id ? (
-                    <Image src="/icons/check.svg" width={18} height={18} alt="" aria-hidden="true" />
-                  ) : null}
-                </button>
-              ))}
-            </div>
+            {isLive ? (
+              <LiveDisconnectAction onDisconnect={liveProps?.onDisconnect} />
+            ) : (
+              <div className="workspace-role-options" aria-label="Selected role">
+                <span className="workspace-role-caption">Selected role</span>
+                {orderedRoles.map((option) => (
+                  <button
+                    className="workspace-role-option"
+                    type="button"
+                    key={option.id}
+                    aria-pressed={role === option.id}
+                    onClick={() => chooseRole(option.id)}
+                  >
+                    <span>{option.label}</span>
+                    {role === option.id ? (
+                      <Image src="/icons/check.svg" width={18} height={18} alt="" aria-hidden="true" />
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        ) : (
+        ) : dialogContent === "role" ? (
           <div
             className="workspace-role-options"
             aria-label="Choose a demo role"
@@ -357,6 +451,8 @@ export function WorkspaceShell({
               </button>
             ))}
           </div>
+        ) : (
+          <LiveIdentityDetails label={identityLabel ?? ""} onDisconnect={liveProps?.onDisconnect} showCaption={false} />
         )}
       </dialog>
     </div>

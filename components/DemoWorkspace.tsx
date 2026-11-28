@@ -5,6 +5,9 @@ import { containDialogFocus, openDialogElement, closeDialogElement } from "./dia
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { WorkspaceShell } from "./WorkspaceShell";
+import { OperationRows, ContractRows, PolicyRows, SignerRecords } from "./WorkspaceLists";
+import { WorkspaceSummary, ContractDetailsView } from "./WorkspaceDetails";
+import { OperationFieldsView, OperationReviewView, type OperationReviewRow } from "./OperationFormViews";
 import { PolicyChangeForm, AddSignerForm } from "./GovernanceForms";
 import { ContractSetupForm } from "./ContractSetupForm";
 import {
@@ -443,51 +446,19 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
     (op) => !["Awaiting approvals", "Quorum met"].includes(status(op)),
   );
   function operationRows(ops: DemoOperation[]) {
-    return (
-      <div className="records">
-        <div className="record-head" aria-hidden="true">
-          <span>Operation</span>
-          <span>Contract</span>
-          <span className="count">Approvals</span>
-          <span>Status</span>
-          <span />
-        </div>
-        {ops.map((op) => (
-          <Link
-            className="record"
-            key={op.id}
-            href={`${BASE}/operations/${op.id}`}
-            onClick={() => {
-              if (pathname === `${BASE}/operations`)
-                operationReturn.current = { id: op.id, href: pathname + (query.size ? `?${query.toString()}` : ""), scroll: window.scrollY, row: `${BASE}/operations/${op.id}` };
-              else operationReturn.current = null;
-            }}
-          >
-            <div>
-              <strong>{operationTitle(op)}</strong>
-              <span className="mobile-meta">
-                {contractName(op.contractId)} · {op.approvals.length} of{" "}
-                {threshold(op)}
-              </span>
-            </div>
-            <span className="desktop-cell">{contractName(op.contractId)}</span>
-            <span className="count desktop-cell">
-              {op.approvals.length} of {threshold(op)}
-            </span>
-            <span className={`record-status ${statusColor(status(op))}`}>
-              {status(op)}
-            </span>
-            <img
-              className="chevron"
-              src="/icons/caret-right.svg"
-              alt=""
-              width="16"
-              height="16"
-            />
-          </Link>
-        ))}
-      </div>
-    );
+    return <OperationRows rows={ops.map((op) => ({
+      id: op.id,
+      href: `${BASE}/operations/${op.id}`,
+      title: operationTitle(op),
+      contractName: contractName(op.contractId),
+      acceptedApprovals: op.approvals.length,
+      requiredApprovals: threshold(op),
+      status: { label: status(op), tone: statusColor(status(op)) },
+    }))} onOpen={(id) => {
+      operationReturn.current = pathname === `${BASE}/operations`
+        ? { id, href: pathname + (query.size ? `?${query.toString()}` : ""), scroll: window.scrollY, row: `${BASE}/operations/${id}` }
+        : null;
+    }} />;
   }
   function overview() {
     return (
@@ -497,30 +468,11 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
         >
           Overview
         </PageTitle>
-        <section className="workspace-summary">
-          <h2>Workspace summary</h2>
-          <div className="summary">
-            <div>
-              <strong>
-                {
-                  queue.filter((op) => status(op) === "Awaiting approvals")
-                    .length
-                }
-              </strong>
-              <span className="amber">Awaiting approvals</span>
-            </div>
-            <div>
-              <strong>
-                {queue.filter((op) => status(op) === "Quorum met").length}
-              </strong>
-              <span className="blue">Quorum met</span>
-            </div>
-            <div className="linked-count">
-              <strong>{current.contracts.length}</strong>
-              <span className="green">Linked contracts</span>
-            </div>
-          </div>
-        </section>
+        <WorkspaceSummary
+          awaiting={queue.filter((op) => status(op) === "Awaiting approvals").length}
+          quorumMet={queue.filter((op) => status(op) === "Quorum met").length}
+          linkedContracts={current.contracts.length}
+        />
         <section>
           <h2>Operations</h2>
           {queue.length ? (
@@ -641,62 +593,22 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
     if (record) {
       const c = current.contracts.find((c) => c.id === record);
       if (!c) return missing("Contract");
-      return (
-        <>
-          <Link className="text-link back-link" href={`${BASE}/contracts`}>
-            Back to contracts
-          </Link>
-          <PageTitle
-            action={
-              <ActionLink to={`operations/new?contract=${c.id}`}>
-                New operation
-              </ActionLink>
-            }
-          >
-            {c.name}
-          </PageTitle>
-          <section>
-            <h2>Authority</h2>
-            <dl className="dossier">
-              <dt>Authority linkage</dt>
-              <dd className="green">Verified</dd>
-              <dt>Contract state</dt>
-              <dd className={c.paused ? "amber" : "green"}>
-                {c.paused ? "Paused" : "Active"}
-              </dd>
-            </dl>
-          </section>
-          <section>
-            <h2>Supported operations</h2>
-            {current.policies
-              .filter((p) => p.contractId === c.id)
-              .map((p) => (
-                <div className="simple-record" key={p.action}>
-                  <div>
-                    <strong>{title(p.action, c.name)}</strong>
-                    <p className="muted">
-                      {p.threshold} of {eligible} approvals
-                    </p>
-                  </div>
-                  <ActionLink
-                    to={`operations/new?contract=${c.id}&action=${p.action}`}
-                    secondary
-                  >
-                    Propose
-                  </ActionLink>
-                </div>
-              ))}
-          </section>
-          <section>
-            <h2>History</h2>
-            {history.some((op) => op.contractId === c.id) ? (
-              operationRows(history.filter((op) => op.contractId === c.id))
-            ) : (
-              <p className="muted">No completed operations.</p>
-            )}
-          </section>
-        </>
-      );
+      return <ContractDetailsView
+        name={c.name}
+        backHref={`${BASE}/contracts`}
+        action={<ActionLink to={`operations/new?contract=${c.id}`}>New operation</ActionLink>}
+        authority={{ label: "Verified", tone: "green" }}
+        state={{ label: c.paused ? "Paused" : "Active", tone: c.paused ? "amber" : "green" }}
+        operations={current.policies.filter((p) => p.contractId === c.id).map((p) => ({
+          id: p.action,
+          label: title(p.action, c.name),
+          quorum: `${p.threshold} of ${eligible} approvals`,
+          proposeHref: `${BASE}/operations/new?contract=${c.id}&action=${p.action}`,
+        }))}
+        history={history.some((op) => op.contractId === c.id)
+          ? operationRows(history.filter((op) => op.contractId === c.id))
+          : <p className="muted">No completed operations.</p>}
+      />;
     }
     return (
       <>
@@ -705,62 +617,14 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
         >
           Contracts
         </PageTitle>
-        <div className="records contract-records">
-          <div className="record-head" aria-hidden="true">
-            <span>Contract</span>
-            <span>Authority</span>
-            <span>State</span>
-            <span>Operations</span>
-            <span />
-          </div>
-          {current.contracts
-            .slice()
-            .reverse()
-            .map((c) => (
-              <Link
-                className="record"
-                key={c.id}
-                href={`${BASE}/contracts/${c.id}`}
-              >
-                <div>
-                  <strong>{c.name}</strong>
-                  <span className="mobile-meta">
-                    {c.paused ? "Paused" : "Active"} ·{" "}
-                    {
-                      current.operations.filter((op) => op.contractId === c.id)
-                        .length
-                    }{" "}
-                    {current.operations.filter((op) => op.contractId === c.id)
-                      .length === 1
-                      ? "operation"
-                      : "operations"}
-                  </span>
-                </div>
-                <span className="green desktop-cell">Verified</span>
-                <span className="record-status green mobile-authority">
-                  Verified
-                </span>
-                <span
-                  className={`record-status desktop-cell ${c.paused ? "amber" : "green"}`}
-                >
-                  {c.paused ? "Paused" : "Active"}
-                </span>
-                <span className="desktop-cell">
-                  {
-                    current.operations.filter((op) => op.contractId === c.id)
-                      .length
-                  }
-                </span>
-                <img
-                  className="chevron"
-                  src="/icons/caret-right.svg"
-                  alt=""
-                  width="16"
-                  height="16"
-                />
-              </Link>
-            ))}
-        </div>
+        <ContractRows rows={current.contracts.map((contract) => ({
+          id: contract.id,
+          href: `${BASE}/contracts/${contract.id}`,
+          name: contract.name,
+          authority: { label: "Verified", tone: "green" },
+          state: { label: contract.paused ? "Paused" : "Active", tone: contract.paused ? "amber" : "green" },
+          operationCount: current.operations.filter((op) => op.contractId === contract.id).length,
+        }))} />
         <section>
           <h2>Integration</h2>
           <ActionLink to="developers" secondary>
@@ -806,93 +670,24 @@ export function DemoWorkspace({ segments }: { segments: string[] }) {
           </Link>
         </nav>
         {signers ? (
-          <div>
-            {current.signers
-              .filter((s) => s.role !== "executor")
-              .map((s) => (
-                <details key={s.id} className="signer-record">
-                  <summary className="simple-record">
-                    <strong>{s.label}</strong>
-                    <span className={s.active ? "green" : "muted"}>
-                      {s.active ? "Eligible" : "Revoked"}
-                    </span>
-                  </summary>
-                  <dl className="dossier">
-                    <dt>Key reference</dt>
-                    <dd>
-                      <code>{s.publicKeyFingerprint}</code>
-                    </dd>
-                    <dt>Key status</dt>
-                    <dd className="green">Registered</dd>
-                    <dt>Eligibility</dt>
-                    <dd>
-                      {
-                        current.signers.filter(
-                          (s) => s.role !== "executor" && s.active,
-                        ).length
-                      }{" "}
-                      independent signers are eligible.
-                    </dd>
-                    <dt>Accepted approvals</dt>
-                    <dd>
-                      {current.operations.reduce(
-                        (n, op) =>
-                          n +
-                          op.approvals.filter((a) => a.role === s.role).length,
-                        0,
-                      )}
-                    </dd>
-                  </dl>
-                </details>
-              ))}
-          </div>
+          <SignerRecords rows={current.signers.filter((signer) => signer.role !== "executor").map((signer) => ({
+            id: signer.id,
+            label: signer.label,
+            eligibility: { label: signer.active ? "Eligible" : "Revoked", tone: signer.active ? "green" : "muted" },
+            keyReference: signer.publicKeyFingerprint,
+            keyStatus: current.registeredKeyCatalog.includes(signer.publicKeyFingerprint) ? { label: "Registered", tone: "green" } : null,
+            eligibleOperations: signer.active ? "All supported operations" : "None",
+            acceptedApprovals: current.operations.reduce((count, operation) => count + operation.approvals.filter((approval) => approval.role === signer.role).length, 0),
+          }))} />
         ) : (
-          <div className="records policy-records">
-            <div className="record-head" aria-hidden="true">
-              <span>Operation</span>
-              <span>Contract</span>
-              <span>Threshold</span>
-              <span>Eligible signers</span>
-              <span />
-            </div>
-            {current.policies.map((p) => (
-              <Link
-                className="record"
-                key={`${p.contractId}-${p.action}`}
-                href={`${BASE}/policies/change?contract=${p.contractId}&operation=${p.action}`}
-              >
-                <div>
-                  <strong>{title(p.action, contractName(p.contractId))}</strong>
-                  <span className="mobile-meta">
-                    {contractName(p.contractId)}
-                  </span>
-                  <span className="policy-mobile-threshold">
-                    {p.threshold} of {eligible}
-                  </span>
-                </div>
-                <span className="desktop-cell">
-                  {contractName(p.contractId)}
-                </span>
-                <span className="desktop-cell">
-                  {p.threshold} of {eligible}
-                </span>
-                <span className="desktop-cell">
-                  {
-                    current.signers.filter(
-                      (s) => s.role !== "executor" && s.active,
-                    ).length
-                  }
-                </span>
-                <img
-                  className="chevron"
-                  src="/icons/caret-right.svg"
-                  width="16"
-                  height="16"
-                  alt=""
-                />
-              </Link>
-            ))}
-          </div>
+          <PolicyRows rows={current.policies.map((policy) => ({
+            id: `${policy.contractId}-${policy.action}`,
+            href: `${BASE}/policies/change?contract=${policy.contractId}&operation=${policy.action}`,
+            title: title(policy.action, contractName(policy.contractId)),
+            contractName: contractName(policy.contractId),
+            threshold: policy.threshold,
+            eligibleSigners: eligible,
+          }))} />
         )}
         <div className="mobile-policy-action">
           <ActionLink to={signers ? "signers/new" : "policies/change"}>
@@ -1643,57 +1438,53 @@ function OperationForm({
         <h1>{review ? "Review operation" : "New operation"}</h1>
       </div>
       {review ? (
-        <>
-          <dl className="dossier review-dossier">
-            <dt>Contract</dt>
-            <dd>{c.name}</dd>
-            <dt>Function</dt>
-            <dd>
-              <code>{selected.action}()</code>
-            </dd>
-            <dt>Arguments</dt>
-            <dd>
-              {selected.action === "updatePolicy"
-                ? `${policyAction}: ${value} of ${eligible} approvals`
-                : selected.action === "revokeSigner"
-                  ? `Revoke ${signerLabel}`
-                  : "None"}
-            </dd>
-            <dt>Current state</dt>
-            <dd>
-              {selected.action === "updatePolicy"
-                ? `${state.policies.find((p) => p.contractId === contract && p.action === policyAction)?.threshold} of ${eligible} approvals`
-                : selected.action === "revokeSigner"
-                  ? "Eligible"
-                  : c.paused
-                    ? "Paused"
-                    : "Active"}
-            </dd>
-            <dt>Requested state</dt>
-            <dd>
-              {selected.action === "updatePolicy"
-                ? `${value} of ${eligible} approvals`
-                : selected.action === "revokeSigner"
-                  ? `${signerLabel} no longer eligible`
-                  : selected.action === "pause"
-                    ? "Paused"
-                    : "Active"}
-            </dd>
-            <dt>Approvals required</dt>
-            <dd>
-              {required} of {eligible}
-            </dd>
-            <dt>Expiry</dt>
-            <dd>
-              {new Date(exactExpiry * 1000)
+        <OperationReviewView
+          rows={[
+            { label: "Contract", value: c.name },
+            { label: "Function", value: <code>{selected.action}()</code> },
+            {
+              label: "Arguments",
+              value:
+                selected.action === "updatePolicy"
+                  ? `${policyAction}: ${value} of ${eligible} approvals`
+                  : selected.action === "revokeSigner"
+                    ? `Revoke ${signerLabel}`
+                    : "None",
+            },
+            {
+              label: "Current state",
+              value:
+                selected.action === "updatePolicy"
+                  ? `${state.policies.find((p) => p.contractId === contract && p.action === policyAction)?.threshold} of ${eligible} approvals`
+                  : selected.action === "revokeSigner"
+                    ? "Eligible"
+                    : c.paused
+                      ? "Paused"
+                      : "Active",
+            },
+            {
+              label: "Requested state",
+              value:
+                selected.action === "updatePolicy"
+                  ? `${value} of ${eligible} approvals`
+                  : selected.action === "revokeSigner"
+                    ? `${signerLabel} no longer eligible`
+                    : selected.action === "pause"
+                      ? "Paused"
+                      : "Active",
+            },
+            { label: "Approvals required", value: `${required} of ${eligible}` },
+            {
+              label: "Expiry",
+              value: new Date(exactExpiry * 1000)
                 .toISOString()
                 .replace("T", " ")
-                .replace(".000Z", " UTC")}
-            </dd>
-            <dt>Policy version</dt>
-            <dd>{c.policyVersion}</dd>
-          </dl>
-          <div className="actions review-actions">
+                .replace(".000Z", " UTC"),
+            },
+            { label: "Policy version", value: c.policyVersion },
+          ] satisfies readonly OperationReviewRow[]}
+          actions={
+            <>
             <button
               className="button"
               onClick={() =>
@@ -1708,173 +1499,141 @@ function OperationForm({
             >
               Back to edit
             </button>
-          </div>
-        </>
+            </>
+          }
+        />
       ) : (
-        <div className="split proposal-layout">
-          <form className="form-stack" onChange={() => setValidation("")} onSubmit={check}>
-            <label>
-              Contract
-              <select
-                value={contract}
-                onChange={(e) => {
-                  const id = e.target.value as ContractId;
-                  setContract(id);
-                  setAction(
-                    state.policies.find((p) => p.contractId === id)!.action,
-                  );
-                }}
-              >
-                {state.contracts
-                  .slice()
-                  .reverse()
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label>
-              Function
-              <select
-                value={selected.action}
-                onChange={(e) => setAction(e.target.value as DemoAction)}
-              >
-                {supported.map((p) => (
-                  <option key={p.action} value={p.action}>
-                    {title(p.action, c.name)}
-                  </option>
-                ))}
-                {contract === "registry-contract" && (
-                  <option value="revokeSigner">
-                    Change signer eligibility
-                  </option>
-                )}
-              </select>
-            </label>
-            {selected.action === "revokeSigner" && (
-              <label>
-                Revoke signer
-                <select
-                  value={signerRole}
-                  onChange={(e) =>
-                    setSignerRole(e.target.value as typeof signerRole)
-                  }
-                >
-                  {state.signers
-                    .filter((s) => s.role !== "executor" && s.active)
-                    .map((s) => (
-                      <option key={s.role} value={s.role}>
-                        {s.label}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            )}
-            {selected.action === "updatePolicy" && (
-              <>
+        <OperationFieldsView
+          contract={contract}
+          contracts={state.contracts.slice().reverse().map((item) => ({
+            value: item.id,
+            label: item.name,
+          }))}
+          operation={selected.action}
+          operations={[
+            ...supported.map((policy) => ({
+              value: policy.action,
+              label: title(policy.action, c.name),
+            })),
+            ...(contract === "registry-contract"
+              ? [{ value: "revokeSigner", label: "Change signer eligibility" }]
+              : []),
+          ]}
+          expiry={expiry}
+          expiryOptions={[
+            { value: "", label: "Select expiry" },
+            { value: "60", label: "In 1 minute" },
+            { value: "3600", label: "In 1 hour" },
+            { value: "86400", label: "In 24 hours" },
+          ]}
+          expiryRef={expiryInput}
+          expiryError={validation}
+          extraFields={
+            <>
+              {selected.action === "revokeSigner" && (
                 <label>
-                  Affected operation
+                  Revoke signer
                   <select
-                    value={policyAction}
-                    onChange={(e) =>
-                      setPolicyAction(e.target.value as DemoAction)
+                    value={signerRole}
+                    onChange={(event) =>
+                      setSignerRole(event.currentTarget.value as typeof signerRole)
                     }
                   >
-                    {state.policies
-                      .filter(
-                        (p) =>
-                          p.contractId === contract &&
-                          p.action !== "updatePolicy",
-                      )
-                      .map((p) => (
-                        <option key={p.action} value={p.action}>
-                          {title(p.action, c.name)}
+                    {state.signers
+                      .filter((signer) => signer.role !== "executor" && signer.active)
+                      .map((signer) => (
+                        <option key={signer.role} value={signer.role}>
+                          {signer.label}
                         </option>
                       ))}
                   </select>
                 </label>
-                <label>
-                  Required approvals
-                  <select
-                    value={value}
-                    onChange={(e) => setValue(e.target.value)}
-                  >
-                    {Array.from({ length: eligible }, (_, i) => i + 1).map(
-                      (n) => (
-                        <option key={n} value={n}>
-                          {n} of {eligible}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </label>
-              </>
-            )}
-            <label>
-              Expiry
-              <select
-                ref={expiryInput}
-                aria-invalid={validation === "Choose an expiry." || undefined}
-                aria-describedby={validation === "Choose an expiry." ? "expiry-error" : undefined}
-                value={expiry}
-                onChange={(e) => {
-                  setExpiry(e.target.value);
-                  setValidation("");
-                }}
-              >
-                <option value="">Select expiry</option>
-                <option value="60">In 1 minute</option>
-                <option value="3600">In 1 hour</option>
-                <option value="86400">In 24 hours</option>
-              </select>
-            </label>
-            {validation && (
-              <p id="expiry-error" className="red" role="alert">
-                {validation}
-              </p>
-            )}
-            <div className="simple-record">
-              <span>Arguments</span>
-              <span>
-                {selected.action === "updatePolicy"
-                  ? `${value} of ${eligible} approvals`
-                  : "None"}
-              </span>
-            </div>
-            <p className="mobile-policy">
-              Requires {required} of {eligible} approvals
-            </p>
-            <div className="actions">
+              )}
+              {selected.action === "updatePolicy" && (
+                <>
+                  <label>
+                    Affected operation
+                    <select
+                      value={policyAction}
+                      onChange={(event) =>
+                        setPolicyAction(event.currentTarget.value as DemoAction)
+                      }
+                    >
+                      {state.policies
+                        .filter(
+                          (policy) =>
+                            policy.contractId === contract &&
+                            policy.action !== "updatePolicy",
+                        )
+                        .map((policy) => (
+                          <option key={policy.action} value={policy.action}>
+                            {title(policy.action, c.name)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label>
+                    Required approvals
+                    <select
+                      value={value}
+                      onChange={(event) => setValue(event.currentTarget.value)}
+                    >
+                      {Array.from({ length: eligible }, (_, index) => index + 1).map(
+                        (count) => (
+                          <option key={count} value={count}>
+                            {count} of {eligible}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </label>
+                </>
+              )}
+            </>
+          }
+          argumentsSummary={
+            selected.action === "updatePolicy"
+              ? `${value} of ${eligible} approvals`
+              : "None"
+          }
+          approvalsSummary={`Requires ${required} of ${eligible} approvals`}
+          policySummary={`${required} of ${eligible} approvals`}
+          currentState={c.paused ? "Paused" : "Active"}
+          currentStateTone={c.paused ? "amber" : "green"}
+          requestedState={
+            selected.action === "updatePolicy"
+              ? `${value} of ${eligible} approvals`
+              : selected.action === "revokeSigner"
+                ? `${signerLabel} no longer eligible`
+                : selected.action === "pause"
+                  ? "Paused"
+                  : "Active"
+          }
+          actions={
+            <>
               <button className="button" type="submit" disabled={!expiry}>
                 Review operation
               </button>
               <Link className="button secondary" href={`${BASE}/operations`}>
                 Cancel
               </Link>
-            </div>
-          </form>
-          <section>
-            <h2>Policy</h2>
-            <p className="threshold">
-              {required} of {eligible} approvals
-            </p>
-            <p className={c.paused ? "amber" : "green"}>
-              Current state: {c.paused ? "Paused" : "Active"}
-            </p>
-            <p className="guide-line">
-              Requested state:{" "}
-              {selected.action === "updatePolicy"
-                ? `${value} of ${eligible} approvals`
-                : selected.action === "revokeSigner"
-                  ? `${signerLabel} no longer eligible`
-                  : selected.action === "pause"
-                    ? "Paused"
-                    : "Active"}
-            </p>
-          </section>
-        </div>
+            </>
+          }
+          onContractChange={(value) => {
+            const id = value as ContractId;
+            setContract(id);
+            setAction(
+              state.policies.find((policy) => policy.contractId === id)!.action,
+            );
+          }}
+          onOperationChange={(value) => setAction(value as DemoAction)}
+          onExpiryChange={(value) => {
+            setExpiry(value);
+            setValidation("");
+          }}
+          onSubmit={check}
+          onChange={() => setValidation("")}
+        />
       )}
       <p className="feedback" role="status">
         {error}

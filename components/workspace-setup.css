@@ -1,0 +1,303 @@
+.workspace-setup {
+  box-sizing: border-box;
+  min-height: 100svh;
+  padding: 20px;
+  overflow-x: hidden;
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.workspace-setup *,
+.workspace-setup *::before,
+.workspace-setup *::after {
+  box-sizing: border-box;
+}
+
+.workspace-setup-brand {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  color: var(--ink);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 32px;
+  letter-spacing: -0.04em;
+}
+
+.workspace-setup-brand img {
+  display: block;
+  width: 32px;
+  height: 32px;
+}
+
+.workspace-setup-content {
+  position: relative;
+  width: min(100%, 440px);
+  margin: max(32px, calc(50svh - 182px)) auto 48px;
+}
+
+.workspace-setup-context-message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: min(100%, 440px);
+  margin: 26.2vh auto 48px;
+  text-align: center;
+}
+
+.workspace-setup-context-message p {
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.workspace-setup-progress {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0;
+  margin: 0 0 24px;
+  list-style: none;
+}
+
+.workspace-setup-progress li {
+  min-width: 0;
+}
+
+.workspace-setup-progress span {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.workspace-setup-progress span.is-complete {
+  background: var(--plum);
+}
+
+.workspace-setup-step {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 24px;
+}
+
+.workspace-setup-step h1 {
+  text-align: center;
+  font-size: 28px;
+  line-height: 34px;
+  letter-spacing: -0.02em;
+}
+
+.workspace-setup-description {
+  margin-top: -12px;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 24px;
+  text-align: center;
+}
+
+.workspace-setup-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.workspace-setup-form label {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.workspace-setup-form input,
+.workspace-setup-form select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.workspace-setup-form input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.workspace-setup-form input[aria-invalid="true"] {
+  border-color: var(--red);
+}
+
+.workspace-setup-form input:read-only {
+  background: #efedeb;
+  color: var(--muted);
+}
+
+.workspace-setup-error,
+.workspace-setup-hint {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.workspace-setup-error {
+  color: var(--red);
+}
+
+.workspace-setup-hint {
+  color: var(--muted);
+}
+
+.workspace-setup-guide {
+  justify-content: center;
+  align-self: center;
+  min-height: 44px;
+  padding: 0;
+  font-weight: 500;
+  text-align: center;
+}
+
+.workspace-setup-back-top {
+  position: absolute;
+  top: -52px;
+  left: 0;
+  align-self: flex-start;
+  min-height: 36px;
+  min-width: 44px;
+  padding: 8px 0;
+}
+
+.workspace-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+
+.workspace-setup-actions .button {
+  min-height: 40px;
+  padding: 10px 12px;
+}
+
+.workspace-setup-status-row,
+.workspace-setup-review > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.16fr);
+  gap: 12px;
+  align-items: start;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.workspace-setup-status-row > :last-child,
+.workspace-setup-review dd {
+  min-width: 0;
+  color: var(--muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.workspace-setup-status-pending {
+  color: var(--amber) !important;
+}
+
+.workspace-setup-status-verified {
+  color: var(--green) !important;
+}
+
+.workspace-setup-signer-form {
+  margin-top: -12px;
+}
+
+.workspace-setup-review {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 0;
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.workspace-setup-review dt,
+.workspace-setup-review dd {
+  margin: 0;
+}
+
+.workspace-setup-review dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace-setup-workspace-name {
+  margin-top: -16px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 599px) {
+  .workspace-setup-brand { font-size: 26px; }
+  .workspace-setup-content {
+    width: 100%;
+    margin-top: 23.7vh;
+  }
+
+  .workspace-setup-progress {
+    margin-bottom: 24px;
+  }
+
+  .workspace-setup-context-message {
+    width: 100%;
+    margin-top: 23.7vh;
+  }
+
+  .workspace-setup-step h1 {
+    font-size: 24px;
+    line-height: 30px;
+  }
+
+  .workspace-setup-form input,
+  .workspace-setup-form select {
+    min-height: 48px;
+    font-size: 16px;
+    line-height: 24px;
+  }
+
+  .workspace-setup-back-top {
+    min-height: 48px;
+    top: -56px;
+    font-size: 16px;
+  }
+
+  .workspace-setup-actions .button {
+    min-height: 48px;
+    padding: 14px 16px;
+    font-size: 16px;
+    line-height: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-setup *,
+  .workspace-setup *::before,
+  .workspace-setup *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.workspace-setup-form > .workspace-setup-actions{margin-top:16px;}
+.workspace-setup-form > .workspace-setup-guide{margin-top:4px;}
+.workspace-setup-form > .workspace-setup-guide + .workspace-setup-actions{margin-top:4px;}
