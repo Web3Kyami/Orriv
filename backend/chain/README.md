@@ -28,7 +28,7 @@ The package does not include wallet integration, approval submission, or a compl
 
 ## Checks
 
-Run the fixture-backed boundary tests:
+Install the root project dependencies with `npm ci` from the repository root, then run `npm ci` from this directory. The root TypeScript project excludes this package; its checks run separately here. Run the fixture-backed boundary tests:
 
 ```sh
 npm test
