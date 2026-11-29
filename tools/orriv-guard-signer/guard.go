@@ -13,8 +13,10 @@ import (
 	"math/big"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	qoresign "github.com/qorechain/qoresign/go"
 )
@@ -338,7 +340,7 @@ func prepareGuardReview(ctx context.Context, chain rpc, guard string, id [32]byt
 	if err != nil {
 		return guardReview{}, errors.New("live approvalMessage is not the supported exact QoreSign envelope")
 	}
-	checks := map[string]string{"chain": "qorechain-diana", "evm_chain_id": "9800", "workspace": workspace, "workspace_id": guard, "guard": guard, "executor": executor, "proposal": "0x" + hex.EncodeToString(id[:]), "proposer": p.Proposer, "approved_by": signer, "key_fingerprint": "0x" + hex.EncodeToString(fp[:]), "policy_epoch": strconvU64(p.Epoch), "nonce": strconvU64(p.Nonce), "expiry_unix": strconvU64(p.Expiry)}
+	checks := map[string]string{"chain": "qorechain-diana", "evm_chain_id": "9800", "workspace_utf8_hex": "0x" + hex.EncodeToString([]byte(workspace)), "workspace_id": guard, "guard": guard, "executor": executor, "proposal": "0x" + hex.EncodeToString(id[:]), "proposer": p.Proposer, "approved_by": signer, "key_fingerprint": "0x" + hex.EncodeToString(fp[:]), "policy_epoch": strconvU64(p.Epoch), "nonce": strconvU64(p.Nonce), "expiry_unix": strconvU64(p.Expiry)}
 	for k, want := range checks {
 		if fields[k] != want {
 			return guardReview{}, fmt.Errorf("live message %s differs from live guard state", k)
@@ -463,7 +465,7 @@ func parseGuardMessage(message []byte) (map[string]string, error) {
 	if err != nil || !bytes.Equal(framed, message) {
 		return nil, errors.New("QoreSign framing mismatch")
 	}
-	keys := []string{"workspace", "workspace_id", "guard", "executor", "proposal", "proposer", "approved_by", "key_fingerprint", "policy_epoch", "kind", "target", "account", "flag", "threshold_kind", "threshold", "signer", "replacement", "cancel_proposal", "expected_key_fingerprint", "expected_target_codehash", "nonce", "expiry_unix"}
+	keys := []string{"workspace_utf8_hex", "workspace_id", "guard", "executor", "proposal", "proposer", "approved_by", "key_fingerprint", "policy_epoch", "kind", "target", "account", "flag", "threshold_kind", "threshold", "signer", "replacement", "cancel_proposal", "expected_key_fingerprint", "expected_target_codehash", "nonce", "expiry_unix"}
 	lines := strings.Split(string(payload), "\n")
 	if len(lines) != len(keys)+3 || lines[0] != "ORRIV_APPROVAL_V1" || lines[1] != "chain=qorechain-diana" || lines[2] != "evm_chain_id=9800" {
 		return nil, errors.New("unknown or incomplete guard message format")
@@ -477,6 +479,11 @@ func parseGuardMessage(message []byte) (map[string]string, error) {
 		}
 		fields[key] = strings.TrimPrefix(line, prefix)
 	}
+	workspaceBytes, err := parseWorkspaceHex(fields["workspace_utf8_hex"])
+	if err != nil {
+		return nil, err
+	}
+	fields["workspace"] = string(workspaceBytes)
 	if _, err := normalizeAddress(fields["workspace_id"]); err != nil {
 		return nil, err
 	}
@@ -692,11 +699,41 @@ func guardString(ctx context.Context, chain rpc, guard, signature string) (strin
 		return "", err
 	}
 	b, err := decodeABIBytes(raw)
-	if err != nil || len(b) == 0 || len(b) > 64 || !isPrintable(b) {
+	if err != nil || validateWorkspaceBytes(b) != nil {
 		return "", errors.New("invalid workspace name")
 	}
 	return string(b), nil
 }
+
+func parseWorkspaceHex(value string) ([]byte, error) {
+	if !strings.HasPrefix(value, "0x") || len(value) <= 2 || len(value) > 2+2048 || len(value)%2 != 0 {
+		return nil, errors.New("workspace_utf8_hex must encode 1 to 1024 bytes")
+	}
+	for _, c := range value[2:] {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return nil, errors.New("workspace_utf8_hex must use canonical lowercase hex")
+		}
+	}
+	b, err := hex.DecodeString(value[2:])
+	if err != nil || validateWorkspaceBytes(b) != nil {
+		return nil, errors.New("workspace_utf8_hex is not a safe UTF-8 workspace name")
+	}
+	return b, nil
+}
+
+func validateWorkspaceBytes(b []byte) error {
+	if len(b) == 0 || len(b) > 1024 || !utf8.Valid(b) {
+		return errors.New("workspace must be valid UTF-8, 1 to 1024 bytes")
+	}
+	for _, r := range string(b) {
+		if r <= 0x1f || r >= 0x7f && r <= 0x9f || r == 0x061c || r == 0x200e || r == 0x200f || r >= 0x202a && r <= 0x202e || r == 0x2028 || r == 0x2029 || r >= 0x2066 && r <= 0x2069 {
+			return errors.New("workspace contains a terminal or bidi control")
+		}
+	}
+	return nil
+}
+
+func quoteWorkspace(name string) string { return strconv.Quote(name) }
 
 func inspectGuardActionTarget(ctx context.Context, chain rpc, guard string, kind uint64, words [11][32]byte, pins guardPins) (*targetEvidence, error) {
 	target, err := wordAddress(words[1][:])
@@ -1071,7 +1108,7 @@ func printGuardReview(out io.Writer, r guardReview) error {
 	if _, err := fmt.Fprintln(out, "Diana OrrivGuard approval review"); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "Chain: %s (EVM %d)\nGuard: %s\nGuard runtime keccak256: %s\nWorkspace: %q\nExecutor: %s\nProposal: 0x%x\nProposal status: pending\nNonce: %d\nPolicy epoch: %d\nApprovals recorded: %d of %d required; current distinct approvals counted by guard: %d\nCurrent chain time: %s (unix %d)\nSelected signer: %s\nSigner key: current possession-proven ML-DSA-87, fingerprint 0x%x\nExact message SHA256: %s\n\nExact approved action fields:\n", chainName, chainID, r.Guard, r.CodeHash, r.Workspace, r.Executor, r.ProposalID, r.Proposal.Nonce, r.Proposal.Epoch, r.Proposal.Approvals, r.Proposal.Required, r.ValidApprovals, time.Unix(int64(r.ChainTime), 0).UTC().Format(time.RFC3339), r.ChainTime, r.Signer, keccak(r.Status.PublicKey), r.MessageHash); err != nil {
+	if _, err := fmt.Fprintf(out, "Chain: %s (EVM %d)\nGuard: %s\nGuard runtime keccak256: %s\nWorkspace: %s\nExecutor: %s\nProposal: 0x%x\nProposal status: pending\nNonce: %d\nPolicy epoch: %d\nApprovals recorded: %d of %d required; current distinct approvals counted by guard: %d\nCurrent chain time: %s (unix %d)\nSelected signer: %s\nSigner key: current possession-proven ML-DSA-87, fingerprint 0x%x\nExact message SHA256: %s\n\nExact approved action fields:\n", chainName, chainID, r.Guard, r.CodeHash, quoteWorkspace(r.Workspace), r.Executor, r.ProposalID, r.Proposal.Nonce, r.Proposal.Epoch, r.Proposal.Approvals, r.Proposal.Required, r.ValidApprovals, time.Unix(int64(r.ChainTime), 0).UTC().Format(time.RFC3339), r.ChainTime, r.Signer, keccak(r.Status.PublicKey), r.MessageHash); err != nil {
 		return err
 	}
 	for _, key := range []string{"kind", "target", "account", "flag", "threshold_kind", "threshold", "signer", "replacement", "cancel_proposal", "expected_key_fingerprint", "expected_target_codehash"} {

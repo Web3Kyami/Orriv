@@ -4,6 +4,8 @@ This Diana-only command-line tool reviews one existing `OrrivGuard` proposal and
 
 Before asking for confirmation, it verifies chain ID 9800, the pinned guard runtime against the local compiler artifact after substituting the live executor immutable, the pending proposal tuple and recomputed proposal ID, policy epoch, expiry, signer membership and current key fingerprint, duplicate state, current distinct approval quorum, and exact message fields against the proposal. Stale prior approvals do not count toward quorum. It checks the action-specific target, signer candidate, or cancellation victim before displaying the full review.
 
+The signed message encodes the workspace as `workspace_utf8_hex=0x<lowercase UTF-8 bytes>`. The signer decodes and compares the exact live `workspaceName()` bytes without Unicode normalization. Names must be valid UTF-8 and at most 1024 bytes; C0/C1 controls, line separators, and bidi formatting controls are rejected. Review output quotes the Unicode name to keep terminal display unambiguous; ZWJ sequences such as emoji are allowed.
+
 Pause, unpause, registry mutation, and target registration actions require an independently pinned target runtime and matching compiler artifact. The tool validates runtime bytes after immutable substitution, guard wiring, current registration state, and typed target-state readback. These checks are for the bundled immutable targets; proxy implementation changes cannot be detected from a stable proxy runtime hash.
 
 Confirmation requires actual terminal stdin and stdout and the exact input `SIGN`. The selected local key file must be a regular file owned by the current user with mode `0600`; symlinks are rejected. The tool opens no key before review confirmation, does not print key material, and writes one new mode-`0600` JSON envelope without replacing an existing path. The envelope contains approval calldata and a signature, so treat it as sensitive approval material.
@@ -36,7 +38,7 @@ Default artifact paths are `../../contracts/out/OrrivGuard.sol/OrrivGuard.json`,
 
 ## Scope and verification limits
 
-This is a local signer for Diana, not a wallet integration, transaction broadcaster, general-purpose signer, or complete Orriv application flow. The committed tool was exercised against a live testnet proposal: its signature was verified by Diana and recorded in approval transaction `0xd0c8c7642d4b4f9ce8c491c378926e4f1030bc16b6b4ebea6073ca3b64a4212e`; the proposer then withdrew the proposal. A separate executor submitted the transactions. Automated tests use synthetic approvals and dummy key material, and mock registry/verifier behavior where required. They do not prove production-provider behavior, deployed-artifact provenance, or a complete live application flow.
+This is a local signer for Diana, not a wallet integration, transaction broadcaster, general-purpose signer, or complete Orriv application flow. An earlier revision was exercised against a live testnet proposal: its signature was verified by Diana and recorded in approval transaction `0xd0c8c7642d4b4f9ce8c491c378926e4f1030bc16b6b4ebea6073ca3b64a4212e`; the proposer then withdrew the proposal. A separate executor submitted the transactions. The Unicode-name message format is being verified separately. Automated tests use synthetic approvals and dummy key material, and mock registry/verifier behavior where required. They do not prove production-provider behavior, deployed-artifact provenance, or a complete live application flow.
 
 Run tests and static checks from this directory:
 

@@ -68,7 +68,7 @@ const proposalIdParameters = parseAbiParameters(
 );
 
 export type GuardReadName =
-  | "workspaceId" | "workspaceName" | "authorizedExecutor" | "policyEpoch"
+  | "workspaceId" | "authorizedExecutor" | "policyEpoch"
   | "pauseThreshold" | "unpauseThreshold" | "registryThreshold" | "governanceThreshold"
   | "signerCount" | "signerAt" | "isSigner" | "signerEligibility"
   | "pauseTargetCount" | "pauseTargetAt" | "registryTargetCount" | "registryTargetAt"
@@ -80,6 +80,7 @@ export interface ChainReader {
   getBlockNumber(): Promise<bigint>;
   getBlock(blockNumber: bigint): Promise<{ number: bigint; hash: Hex; timestamp: bigint }>;
   getBytecode(address: Address, block: BlockSnapshot): Promise<Hex | undefined>;
+  readWorkspaceNameRaw(address: Address, block: BlockSnapshot): Promise<Hex>;
   readGuard(address: Address, name: GuardReadName, args: readonly unknown[], block: BlockSnapshot): Promise<unknown>;
   readTarget(address: Address, name: TargetReadName, args: readonly unknown[], block: BlockSnapshot): Promise<unknown>;
   readKeyStatus(address: Address, block: BlockSnapshot): Promise<unknown>;
@@ -207,6 +208,71 @@ function asHex32(value: unknown, label: string): Hex {
     fail("MALFORMED_CHAIN_DATA", `malformed ${label}`);
   }
   return value as Hex;
+}
+
+function isValidWorkspaceName(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const unit = value.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      i++;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return false;
+    }
+  }
+
+  const bytes = new TextEncoder().encode(value);
+  if (bytes.length < 1 || bytes.length > 1024) return false;
+  for (const character of value) {
+    const codePoint = character.codePointAt(0)!;
+    if (codePoint <= 0x1f || (codePoint >= 0x7f && codePoint <= 0x9f)
+      || codePoint === 0x061c || codePoint === 0x200e || codePoint === 0x200f
+      || (codePoint >= 0x202a && codePoint <= 0x202e)
+      || codePoint === 0x2028 || codePoint === 0x2029
+      || (codePoint >= 0x2066 && codePoint <= 0x2069)) return false;
+  }
+  return true;
+}
+
+function malformedWorkspaceName(): never {
+  fail("MALFORMED_CHAIN_DATA", "malformed workspace name ABI or UTF-8 data");
+}
+
+function decodeWorkspaceNameReturn(data: unknown): string {
+  if (typeof data !== "string" || !/^0x(?:[0-9a-fA-F]{2})+$/.test(data)) return malformedWorkspaceName();
+  const hex = data.slice(2);
+  if (hex.length > 2 * (64 + 1024 + 31)) return malformedWorkspaceName();
+
+  const word = (byteOffset: number): bigint => {
+    const value = hex.slice(byteOffset * 2, byteOffset * 2 + 64);
+    if (value.length !== 64) return malformedWorkspaceName();
+    return BigInt("0x" + value);
+  };
+  if (word(0) !== 32n) return malformedWorkspaceName();
+  const lengthBigInt = word(32);
+  if (lengthBigInt < 1n || lengthBigInt > 1024n) return malformedWorkspaceName();
+  const length = Number(lengthBigInt);
+  const paddedLength = Math.ceil(length / 32) * 32;
+  const expectedByteLength = 64 + paddedLength;
+  if (hex.length !== expectedByteLength * 2) return malformedWorkspaceName();
+
+  const bodyHex = hex.slice(128, 128 + length * 2);
+  const paddingHex = hex.slice(128 + length * 2);
+  if (/[^0]/.test(paddingHex)) return malformedWorkspaceName();
+  const bytes = new Uint8Array(length);
+  for (let i = 0; i < length; i++) bytes[i] = Number.parseInt(bodyHex.slice(i * 2, i * 2 + 2), 16);
+  let value: string;
+  try {
+    value = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return malformedWorkspaceName();
+  }
+  const roundTrip = new TextEncoder().encode(value);
+  if (roundTrip.length !== bytes.length || roundTrip.some((byte, i) => byte !== bytes[i]) || !isValidWorkspaceName(value)) {
+    return malformedWorkspaceName();
+  }
+  return value;
 }
 
 function addressInput(value: string): Address {
@@ -358,6 +424,15 @@ export function createDianaGateway(
     }
   }
 
+  async function readWorkspaceName(block: BlockSnapshot): Promise<string> {
+    try {
+      return decodeWorkspaceNameReturn(await reader.readWorkspaceNameRaw(guard, block));
+    } catch (error) {
+      if (error instanceof ChainReadError) throw error;
+      fail("CHAIN_UNAVAILABLE", "Diana workspace name read failed");
+    }
+  }
+
   async function readCode(address: Address, block: BlockSnapshot): Promise<{ code: Hex; hash: Hex }> {
     try {
       const code = await reader.getBytecode(address, block);
@@ -455,10 +530,7 @@ export function createDianaGateway(
       const guardHash = await assertGuardRuntime(block);
       const workspaceId = asAddress(await readGuard("workspaceId", [], block), "workspace id");
       if (workspaceId !== guard) fail("MALFORMED_CHAIN_DATA", "workspace identity differs from the guard address");
-      const workspaceName = await readGuard<unknown>("workspaceName", [], block);
-      if (typeof workspaceName !== "string" || workspaceName.length < 1 || workspaceName.length > 64 || !/^[\x20-\x7e]+$/.test(workspaceName)) {
-        fail("MALFORMED_CHAIN_DATA", "malformed workspace name");
-      }
+      const workspaceName = await readWorkspaceName(block);
       const executor = asAddress(await readGuard("authorizedExecutor", [], block), "authorized executor");
       const epoch = asBigInt(await readGuard("policyEpoch", [], block), "policy epoch");
       const pause = asSmallInt(await readGuard("pauseThreshold", [], block), "pause threshold");
@@ -618,6 +690,12 @@ export function createDianaHttpReader(
       return { number: block.number, hash: block.hash, timestamp: block.timestamp };
     },
     getBytecode: (address, block) => client.getBytecode({ address, blockHash: block.hash, requireCanonical: true }),
+    readWorkspaceNameRaw: async (address, block) => {
+      const data = encodeFunctionData({ abi: guardAbi, functionName: "workspaceName" });
+      const result = await client.call({ to: address, data, blockHash: block.hash, requireCanonical: true } as never);
+      if (!result.data) fail("MALFORMED_CHAIN_DATA", "workspace name getter returned no ABI data");
+      return result.data;
+    },
     readGuard: (address, name, args, block) => client.readContract({ address, abi: guardAbi, functionName: name, args, blockHash: block.hash, requireCanonical: true } as never),
     readTarget: (address, name, args, block) => client.readContract({ address, abi: targetAbi, functionName: name, args, blockHash: block.hash, requireCanonical: true } as never),
     readKeyStatus: async (address, block) => {

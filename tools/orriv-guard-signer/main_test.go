@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	qoresign "github.com/qorechain/qoresign/go"
 )
@@ -209,8 +210,9 @@ func TestGuardApprovalMessageParsesExactHumanReadableFields(t *testing.T) {
 	guard := testGuard
 	zero := "0x" + strings.Repeat("0", 64)
 	zeroAddress := "0x0000000000000000000000000000000000000000"
+	workspace := "Orriv 世界 🌍👩‍🚀"
 	payload := "ORRIV_APPROVAL_V1\nchain=qorechain-diana\nevm_chain_id=9800" +
-		"\nworkspace=Orriv test\nworkspace_id=" + guard + "\nguard=" + guard +
+		"\nworkspace_utf8_hex=0x" + hex.EncodeToString([]byte(workspace)) + "\nworkspace_id=" + guard + "\nguard=" + guard +
 		"\nexecutor=" + testExec + "\nproposal=0x" + strings.Repeat("1", 64) +
 		"\nproposer=" + testSignerA + "\napproved_by=" + testSignerA +
 		"\nkey_fingerprint=0x" + strings.Repeat("2", 64) +
@@ -227,6 +229,9 @@ func TestGuardApprovalMessageParsesExactHumanReadableFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if fields["workspace"] != workspace || fields["workspace_utf8_hex"] != "0x"+hex.EncodeToString([]byte(workspace)) {
+		t.Fatalf("workspace UTF-8 bytes were not reconstructed exactly: %#v", fields)
+	}
 	var words [11][32]byte
 	copy(words[1][12:], mustAddressBytes(testTarget))
 	copy(words[2][12:], mustAddressBytes(zeroAddress))
@@ -237,10 +242,68 @@ func TestGuardApprovalMessageParsesExactHumanReadableFields(t *testing.T) {
 	}
 }
 
+func TestWorkspaceEncodingValidationAndBounds(t *testing.T) {
+	valid := []string{"Orriv", "组织 🚀", "👩‍🚀"} // ZWJ is intentionally allowed.
+	for _, name := range valid {
+		got, err := parseWorkspaceHex("0x" + hex.EncodeToString([]byte(name)))
+		if err != nil || string(got) != name || !utf8.Valid(got) {
+			t.Fatalf("valid workspace rejected: %q: %v", name, err)
+		}
+	}
+	for _, raw := range [][]byte{{0xff}, {0xc0, 0xaf}, []byte("a\x00b"), []byte("x\u0085y"), []byte("x\u202ey"), []byte("x\u2066y"), []byte("x\u2028y")} {
+		if _, err := parseWorkspaceHex("0x" + hex.EncodeToString(raw)); err == nil {
+			t.Fatalf("unsafe/invalid workspace accepted: %x", raw)
+		}
+	}
+	for _, encoded := range []string{"0X4142", "0xAB", "0x4", "0xgg"} {
+		if _, err := parseWorkspaceHex(encoded); err == nil {
+			t.Fatalf("noncanonical workspace hex accepted: %q", encoded)
+		}
+	}
+	if got, err := parseWorkspaceHex("0x" + strings.Repeat("61", 1024)); err != nil || len(got) != 1024 {
+		t.Fatalf("1024-byte workspace boundary rejected: len=%d err=%v", len(got), err)
+	}
+	if _, err := parseWorkspaceHex("0x" + strings.Repeat("61", 1025)); err == nil {
+		t.Fatal("1025-byte workspace accepted")
+	}
+}
+
+func TestGuardMessageSchemaAnd4096ByteCap(t *testing.T) {
+	valid := guardTestMessage(t, "workspace_utf8_hex=0x4f72726976")
+	if _, err := parseGuardMessage(valid); err != nil {
+		t.Fatalf("new workspace schema rejected: %v", err)
+	}
+	old := guardTestMessage(t, "workspace=Orriv")
+	if _, err := parseGuardMessage(old); err == nil {
+		t.Fatal("old workspace field schema accepted")
+	}
+	if _, err := parseGuardMessage(append(valid, bytes.Repeat([]byte{' '}, 4097-len(valid))...)); err == nil {
+		t.Fatal("message over the 4096-byte cap accepted")
+	}
+}
+
+func guardTestMessage(t *testing.T, workspaceLine string) []byte {
+	t.Helper()
+	zero := "0x" + strings.Repeat("0", 64)
+	zeroAddress := "0x0000000000000000000000000000000000000000"
+	payload := "ORRIV_APPROVAL_V1\nchain=qorechain-diana\nevm_chain_id=9800\n" + workspaceLine + "\nworkspace_id=" + testGuard +
+		"\nguard=" + testGuard + "\nexecutor=" + testExec + "\nproposal=0x" + strings.Repeat("1", 64) +
+		"\nproposer=" + testSignerA + "\napproved_by=" + testSignerA + "\nkey_fingerprint=0x" + strings.Repeat("2", 64) +
+		"\npolicy_epoch=1\nkind=pause\ntarget=" + testTarget + "\naccount=" + zeroAddress + "\nflag=false" +
+		"\nthreshold_kind=0\nthreshold=0\nsigner=" + zeroAddress + "\nreplacement=" + zeroAddress +
+		"\ncancel_proposal=" + zero + "\nexpected_key_fingerprint=" + zero + "\nexpected_target_codehash=" + zero +
+		"\nnonce=1\nexpiry_unix=1893456000"
+	message, err := qoresign.MessagePqSignBytes(chainName, []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return message
+}
+
 func TestGuardMessageRejectsUnknownOrReorderedFields(t *testing.T) {
 	zero := "0x" + strings.Repeat("0", 64)
 	zeroAddress := "0x0000000000000000000000000000000000000000"
-	payload := []byte("ORRIV_APPROVAL_V1\nchain=qorechain-diana\nevm_chain_id=9800\nworkspace=X\nworkspace_id=" + testGuard +
+	payload := []byte("ORRIV_APPROVAL_V1\nchain=qorechain-diana\nevm_chain_id=9800\nworkspace_utf8_hex=0x58\nworkspace_id=" + testGuard +
 		"\nguard=" + testGuard + "\nexecutor=" + testExec + "\nproposal=0x" + strings.Repeat("1", 64) +
 		"\nproposer=" + testSignerA + "\napproved_by=" + testSignerA + "\nkey_fingerprint=0x" + strings.Repeat("2", 64) +
 		"\npolicy_epoch=1\nkind=pause\ntarget=" + testTarget + "\naccount=" + zeroAddress + "\nflag=false" +
@@ -462,12 +525,20 @@ func TestCurrentFoundryArtifactMatchesSignerAndImmutableExpectations(t *testing.
 		t.Fatal(err)
 	}
 	refs := artifact.DeployedBytecode.ImmutableReferences
-	if len(refs) != 1 || len(refs["184"]) == 0 {
+	if len(refs) != 1 {
 		t.Fatalf("unexpected guard immutable groups: %#v", refs)
 	}
 	actual := append([]byte(nil), template...)
-	for _, ref := range refs["184"] {
-		copy(actual[ref.Start:ref.Start+ref.Length], addressWord(testExec))
+	for _, group := range refs {
+		if len(group) == 0 {
+			t.Fatal("guard executor immutable group is empty")
+		}
+		for _, ref := range group {
+			if ref.Start < 0 || ref.Length != 32 || ref.Start+ref.Length > len(actual) {
+				t.Fatalf("invalid guard immutable reference: %#v", ref)
+			}
+			copy(actual[ref.Start:ref.Start+ref.Length], addressWord(testExec))
+		}
 	}
 	if _, err := verifyPinnedRuntime(actual, path, keccak(actual), map[string]bool{testExec: true}, false); err != nil {
 		t.Fatalf("current runtime template substitution failed: %v", err)

@@ -77,6 +77,89 @@ contract OrrivGuardTest {
         require(_contains(msgA, bytes("expiry_unix=")), "expiry omitted");
         require(_contains(msgA, bytes("approved_by=0x")), "approval identity omitted");
         require(_contains(msgA, bytes("key_fingerprint=0x")), "registered key context omitted");
+        require(
+            _contains(msgA, bytes("workspace_utf8_hex=0x4f727269762074657374")),
+            "workspace name not canonically encoded"
+        );
+        require(!_contains(msgA, bytes("\nworkspace=Orriv test")), "raw workspace name remains in signed text");
+    }
+
+    function testWorkspaceNamePreservesExactUnicodeBytesInPrintableApprovalMessage() public {
+        string memory name = unicode"東京 👩‍🚀";
+        OrrivGuard unicodeGuard = _deployWithName(name);
+        OrrivGuard.Action memory action = _thresholdAction(OrrivGuard.ThresholdKind.Pause, 1);
+        bytes32 id = unicodeGuard.propose(action, uint64(block.timestamp + 100));
+        bytes memory message = unicodeGuard.approvalMessage(id, A);
+        require(
+            _contains(message, bytes("workspace_utf8_hex=0xe69db1e4baac20f09f91a9e2808df09f9a80")),
+            "CJK, emoji, or ZWJ bytes changed"
+        );
+        _requirePrintable(message);
+    }
+
+    function testWorkspaceNameUsesExactBytesWithoutUnicodeNormalization() public {
+        OrrivGuard composed = _deployWithName(unicode"é");
+        OrrivGuard decomposed = _deployWithName(unicode"é");
+        OrrivGuard.Action memory action = _thresholdAction(OrrivGuard.ThresholdKind.Pause, 1);
+        bytes32 composedId = composed.propose(action, uint64(block.timestamp + 100));
+        bytes32 decomposedId = decomposed.propose(action, uint64(block.timestamp + 100));
+        require(
+            _contains(composed.approvalMessage(composedId, A), bytes("workspace_utf8_hex=0xc3a9")),
+            "precomposed UTF-8 bytes changed"
+        );
+        require(
+            _contains(decomposed.approvalMessage(decomposedId, A), bytes("workspace_utf8_hex=0x65cc81")),
+            "decomposed UTF-8 bytes changed"
+        );
+    }
+
+    function testWorkspaceNameRejectsInvalidUtf8ControlsAndBidiOverrides() public {
+        _expectInvalidNameBytes(hex"c080"); // overlong NUL
+        _expectInvalidNameBytes(hex"80"); // continuation byte without a lead
+        _expectInvalidNameBytes(hex"eda080"); // UTF-16 surrogate
+        _expectInvalidNameBytes(hex"e282"); // truncated sequence
+        _expectInvalidNameBytes(hex"f4908080"); // above U+10FFFF
+        _expectInvalidNameBytes(hex"00"); // NUL
+        _expectInvalidName(string(hex"4f0a72726976")); // newline
+        _expectInvalidNameBytes(hex"7f"); // DEL
+        _expectInvalidNameBytes(hex"c280"); // C1 control U+0080
+        _expectInvalidNameBytes(hex"c29f"); // C1 control U+009F
+        _expectInvalidNameBytes(hex"d89c"); // U+061C
+        _expectInvalidNameBytes(hex"e2808e"); // U+200E
+        _expectInvalidNameBytes(hex"e2808f"); // U+200F
+        _expectInvalidNameBytes(hex"e280aa"); // U+202A
+        _expectInvalidNameBytes(hex"e280ab"); // U+202B
+        _expectInvalidNameBytes(hex"e280ac"); // U+202C
+        _expectInvalidNameBytes(hex"e280ad"); // U+202D
+        _expectInvalidNameBytes(hex"e280ae"); // bidi override U+202E
+        _expectInvalidNameBytes(hex"e281a6"); // U+2066
+        _expectInvalidNameBytes(hex"e281a9"); // U+2069
+        _expectInvalidNameBytes(hex"e280a8"); // line separator U+2028
+        _expectInvalidNameBytes(hex"e280a9"); // paragraph separator U+2029
+    }
+
+    function testWorkspaceNameAcceptsExactly1024Utf8BytesAndMessageStaysWithinSignerLimit() public {
+        bytes memory nameBytes = new bytes(1024);
+        for (uint256 i; i < nameBytes.length; ++i) {
+            nameBytes[i] = 0x78;
+        }
+        OrrivGuard maxNameGuard = _deployWithName(string(nameBytes));
+        _mockSigner(C, bytes32(uint256(3)));
+        OrrivGuard.Action memory action = _replaceSignerAction(A, C, keccak256(_publicKey(3)));
+        bytes32 id = maxNameGuard.propose(action, uint64(block.timestamp + 100));
+        bytes memory message = maxNameGuard.approvalMessage(id, A);
+        require(_contains(message, bytes("workspace_utf8_hex=0x")), "encoded workspace field missing");
+        require(message.length <= 3268, "max-formula message exceeds calculated bound");
+        require(message.length <= 4096, "maximum approval message exceeds local signer limit");
+        _requirePrintable(message);
+    }
+
+    function testWorkspaceNameRejectsMoreThan1024Utf8Bytes() public {
+        bytes memory nameBytes = new bytes(1025);
+        for (uint256 i; i < nameBytes.length; ++i) {
+            nameBytes[i] = 0x78;
+        }
+        _expectInvalidName(string(nameBytes));
     }
 
     function testExecutorCanExecuteOnlyAfterDistinctRegisteredApprovals() public {
@@ -654,6 +737,52 @@ contract OrrivGuardTest {
     function _registerTargets() private {
         _governance(_registration(address(pause), OrrivGuard.Kind.RegisterPauseTarget));
         _governance(_registration(address(registry), OrrivGuard.Kind.RegisterRegistryTarget));
+    }
+
+    function _deployWithName(string memory name) private returns (OrrivGuard deployed) {
+        address[] memory signers = new address[](2);
+        signers[0] = A;
+        signers[1] = B;
+        deployed = new OrrivGuard(name, EXECUTOR, signers, 1, 2, 2, 2);
+    }
+
+    function _expectInvalidName(string memory name) private {
+        vm.expectRevert();
+        _deployWithName(name);
+    }
+
+    function _expectInvalidNameBytes(bytes memory nameBytes) private {
+        _expectInvalidName(string(nameBytes));
+    }
+
+    function _thresholdAction(OrrivGuard.ThresholdKind kind, uint8 threshold)
+        private
+        pure
+        returns (OrrivGuard.Action memory action)
+    {
+        action.kind = OrrivGuard.Kind.SetThreshold;
+        action.thresholdKind = kind;
+        action.threshold = threshold;
+    }
+
+    function _replaceSignerAction(address oldSigner, address replacement, bytes32 fingerprint)
+        private
+        pure
+        returns (OrrivGuard.Action memory action)
+    {
+        action.kind = OrrivGuard.Kind.ReplaceSigner;
+        action.signer = oldSigner;
+        action.replacement = replacement;
+        action.expectedFingerprint = fingerprint;
+    }
+
+    function _requirePrintable(bytes memory value) private pure {
+        for (uint256 i; i < value.length; ++i) {
+            require(
+                (value[i] >= 0x20 && value[i] <= 0x7e) || value[i] == 0x0a,
+                "signing message is not printable ASCII text"
+            );
+        }
     }
 
     function _governance(OrrivGuard.Action memory action) private {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { encodeAbiParameters, getAddress, keccak256, parseAbiParameters } from "viem";
+import { encodeAbiParameters, getAddress, keccak256, parseAbiParameters, type Hex } from "viem";
 import { createDianaGateway, createDianaHttpReader, findTargetRegistrationHash, forwardRegistrationLogRanges, type ChainReader } from "./index.ts";
 
 const guard = "0x6268EB922444274C3Ee73d7F475a328f52c35c0F" as const;
@@ -16,6 +16,20 @@ const keyA = `0x${"aa".repeat(2592)}` as const;
 const keyB = `0x${"bb".repeat(2592)}` as const;
 const fpA = keccak256(keyA);
 const fpB = keccak256(keyB);
+
+function abiWord(value: bigint): string {
+  return value.toString(16).padStart(64, "0");
+}
+
+function workspaceNameReturnBytes(bytes: Uint8Array): Hex {
+  const body = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const paddedBody = body.padEnd(Math.ceil(bytes.length / 32) * 64, "0");
+  return ("0x" + abiWord(32n) + abiWord(BigInt(bytes.length)) + paddedBody) as Hex;
+}
+
+function workspaceNameReturn(name: string): Hex {
+  return workspaceNameReturnBytes(new TextEncoder().encode(name));
+}
 
 function fixture(overrides: Partial<ChainReader> = {}): ChainReader {
   const guardReads: Record<string, unknown> = {
@@ -47,6 +61,7 @@ function fixture(overrides: Partial<ChainReader> = {}): ChainReader {
     getBlockNumber: async () => 123n,
     getBlock: async () => ({ number: 123n, hash: blockHash, timestamp: 1_800_000_000n }),
     getBytecode: async () => code,
+    readWorkspaceNameRaw: async () => workspaceNameReturn("Orriv Diana"),
     readGuard: async (_guard, name, args) => {
       const value = guardReads[name];
       return typeof value === "function" ? (value as (...a: unknown[]) => unknown)(...(args ?? [])) : value;
@@ -76,6 +91,58 @@ test("workspace reads authoritative Diana policy, eligible keys, target wiring, 
   assert.ok(snapshot.targets.every((target) => target.compatibilityAssurance === "caller-pinned-runtime-match"));
   assert.ok(snapshot.targets.every((target) => target.proxySafety === "unverified"));
   assert.equal(snapshot.block.number, 123n);
+});
+
+test("workspace names preserve valid Unicode UTF-8 byte-for-byte up to the 1024-byte contract limit", async () => {
+  const base = fixture();
+  const names = ["長い名前".repeat(30) + " 🛰️", "woman technologist 👩‍💻", "é", "e\u0301", "界".repeat(341), "x".repeat(1024)];
+  for (const name of names) {
+    const bytes = new TextEncoder().encode(name).length;
+    assert.ok(bytes <= 1024, `test name should fit: ${bytes}`);
+    const snapshot = await createDianaGateway({
+      ...base,
+      readWorkspaceNameRaw: async () => workspaceNameReturn(name),
+    }, guard, codeHash).getWorkspace();
+    assert.equal(snapshot.guard.workspaceName, name);
+  }
+  assert.equal(new TextEncoder().encode(names[0]!).length, 368);
+});
+
+test("workspace names reject oversized UTF-8, controls, line separators, and bidi controls", async () => {
+  const invalid = [
+    "x".repeat(1025), "界".repeat(342),
+    "line\nfeed", "\u0000", "\u007f", "\u0085", "\u009f",
+    "\u061c", "\u200e", "\u200f", "\u202a", "\u202e", "\u2066", "\u2069",
+    "\u2028", "\u2029",
+  ];
+  const base = fixture();
+  for (const name of invalid) {
+    const gateway = createDianaGateway({
+      ...base,
+      readWorkspaceNameRaw: async () => workspaceNameReturn(name),
+    }, guard, codeHash);
+    await assert.rejects(gateway.getWorkspace(), /malformed workspace name/);
+  }
+});
+
+test("workspace name raw ABI reader rejects malformed UTF-8 and noncanonical ABI layouts", async () => {
+  const malformedUtf8 = [
+    Uint8Array.of(0xff),
+    Uint8Array.of(0xc0, 0x80),
+    Uint8Array.of(0xed, 0xa0, 0x80),
+    Uint8Array.of(0xe2, 0x82),
+    Uint8Array.of(0xf4, 0x90, 0x80, 0x80),
+  ].map(workspaceNameReturnBytes);
+  const validHex = workspaceNameReturn("A");
+  const offsetMismatch = ("0x" + abiWord(64n) + abiWord(1n) + "41" + "00".repeat(31)) as Hex;
+  const truncated = ("0x" + abiWord(32n) + abiWord(2n) + "41") as Hex;
+  const nonzeroPadding = (validHex.slice(0, -2) + "01") as Hex;
+  const trailingData = (validHex + "00".repeat(32)) as Hex;
+  for (const raw of [...malformedUtf8, offsetMismatch, truncated, nonzeroPadding, trailingData, "0x123" as Hex]) {
+    const base = fixture({ readWorkspaceNameRaw: async () => raw });
+    const gateway = createDianaGateway(base, guard, codeHash);
+    await assert.rejects(gateway.getWorkspace(), /malformed workspace name ABI or UTF-8 data/);
+  }
 });
 
 test("gateway rejects wrong chain instead of returning a partial workspace", async () => {

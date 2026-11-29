@@ -50,6 +50,7 @@ contract OrrivGuard {
     uint256 public constant SIGNATURE_LENGTH = 4627;
     uint256 public constant MAX_SIGNERS = 16;
     uint256 public constant MAX_TARGETS_PER_KIND = 8;
+    uint256 public constant MAX_WORKSPACE_NAME_BYTES = 1024;
     uint256 public constant MAX_EXPIRY_SECONDS = 30 days;
     bytes private constant QORE_PREFIX = "qorechain-msg-v1|qorechain-diana|";
     IQorePQCGuard private constant VERIFIER = IQorePQCGuard(0x0000000000000000000000000000000000000a01);
@@ -160,7 +161,7 @@ contract OrrivGuard {
     ) {
         if (block.chainid != DIANA_CHAIN_ID) revert UnsupportedChain();
         bytes memory nameBytes = bytes(workspaceName_);
-        if (nameBytes.length == 0 || nameBytes.length > 64 || !_printableAscii(nameBytes) || executor_ == address(0)) {
+        if (!_validWorkspaceName(nameBytes) || executor_ == address(0)) {
             revert InvalidConfiguration();
         }
         if (initialSigners.length < 2 || initialSigners.length > MAX_SIGNERS) revert InvalidConfiguration();
@@ -260,8 +261,8 @@ contract OrrivGuard {
         returns (bytes memory)
     {
         return abi.encodePacked(
-            "ORRIV_APPROVAL_V1\nchain=qorechain-diana\nevm_chain_id=9800\nworkspace=",
-            workspaceName,
+            "ORRIV_APPROVAL_V1\nchain=qorechain-diana\nevm_chain_id=9800\nworkspace_utf8_hex=0x",
+            _hexBytes(bytes(workspaceName)),
             "\nworkspace_id=",
             _addressText(address(this)),
             "\nguard=",
@@ -636,11 +637,56 @@ contract OrrivGuard {
         ) revert InvalidThreshold();
     }
 
-    function _printableAscii(bytes memory value) private pure returns (bool) {
-        for (uint256 i; i < value.length; ++i) {
-            if (value[i] < 0x20 || value[i] > 0x7e) return false;
+    function _validWorkspaceName(bytes memory value) private pure returns (bool) {
+        if (value.length == 0 || value.length > MAX_WORKSPACE_NAME_BYTES) return false;
+        uint256 i;
+        while (i < value.length) {
+            uint8 lead = uint8(value[i]);
+            uint256 width;
+            uint32 codepoint;
+            if (lead <= 0x7f) {
+                width = 1;
+                codepoint = lead;
+            } else if (lead >= 0xc2 && lead <= 0xdf) {
+                width = 2;
+                codepoint = uint32(lead & 0x1f);
+            } else if (lead >= 0xe0 && lead <= 0xef) {
+                width = 3;
+                codepoint = uint32(lead & 0x0f);
+            } else if (lead >= 0xf0 && lead <= 0xf4) {
+                width = 4;
+                codepoint = uint32(lead & 0x07);
+            } else {
+                return false;
+            }
+            if (i + width > value.length) return false;
+            for (uint256 j = 1; j < width; ++j) {
+                uint8 continuation = uint8(value[i + j]);
+                if ((continuation & 0xc0) != 0x80) return false;
+                codepoint = (codepoint << 6) | uint32(continuation & 0x3f);
+            }
+            if (
+                (width == 3 && codepoint < 0x800) || (width == 4 && codepoint < 0x10000)
+                    || (codepoint >= 0xd800 && codepoint <= 0xdfff) || codepoint > 0x10ffff
+            ) return false;
+            if (
+                codepoint <= 0x1f || (codepoint >= 0x7f && codepoint <= 0x9f) || codepoint == 0x2028
+                    || codepoint == 0x2029 || codepoint == 0x061c || codepoint == 0x200e || codepoint == 0x200f
+                    || (codepoint >= 0x202a && codepoint <= 0x202e) || (codepoint >= 0x2066 && codepoint <= 0x2069)
+            ) return false;
+            i += width;
         }
         return true;
+    }
+
+    function _hexBytes(bytes memory value) private pure returns (bytes memory out) {
+        bytes16 hexDigits = "0123456789abcdef";
+        out = new bytes(value.length * 2);
+        for (uint256 i; i < value.length; ++i) {
+            uint8 b = uint8(value[i]);
+            out[2 * i] = hexDigits[b >> 4];
+            out[2 * i + 1] = hexDigits[b & 0x0f];
+        }
     }
 
     function _addressText(address a) private pure returns (bytes memory) {
