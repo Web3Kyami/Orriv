@@ -1,0 +1,362 @@
+import {
+  createPublicClient,
+  decodeEventLog,
+  getAddress,
+  http,
+  isAddress,
+  keccak256,
+  parseAbi,
+  type Address,
+  type Hex,
+} from "viem";
+import { defineChain } from "viem";
+import { DIANA_CHAIN_ID, DIANA_RPC_URL, type BlockSnapshot, ChainReadError } from "./index.ts";
+
+const eventAbi = parseAbi([
+  "event ProposalCreated(bytes32 indexed proposalId,uint256 indexed nonce,address indexed proposer,uint64 expiry,uint8 required,bytes32 actionHash)",
+]);
+const eventSignature = "ProposalCreated(bytes32,uint256,address,uint64,uint8,bytes32)";
+const eventTopic = keccak256(new TextEncoder().encode(eventSignature)) as Hex;
+export const DEFAULT_PROPOSAL_PAGE_BLOCKS = 1_000n;
+export const MAX_PROPOSAL_PAGE_BLOCKS = 5_000n;
+const MAX_ISSUED_CURSORS = 4_096;
+
+export interface ProposalLog {
+  address: string;
+  topics: readonly string[];
+  data: string;
+  blockNumber: bigint | null;
+  blockHash: string | null;
+  transactionHash: string | null;
+  transactionIndex: bigint | null;
+  logIndex: bigint | null;
+  removed?: boolean;
+}
+
+export interface ProposalEventReader {
+  getChainId(): Promise<number>;
+  getBlockNumber(): Promise<bigint>;
+  getBlock(blockNumber: bigint): Promise<BlockSnapshot>;
+  getBytecode(address: Address, block: BlockSnapshot): Promise<Hex | undefined>;
+  getProposalCreatedLogs(address: Address, fromBlock: bigint, toBlock: bigint): Promise<readonly ProposalLog[]>;
+}
+
+export interface ProposalCreatedEvent {
+  proposalId: Hex;
+  nonce: bigint;
+  proposer: Address;
+  expiry: bigint;
+  requiredApprovals: number;
+  actionHash: Hex;
+  blockNumber: bigint;
+  blockHash: Hex;
+  transactionHash: Hex;
+  transactionIndex: bigint;
+  logIndex: bigint;
+}
+
+export interface ProposalEventPage {
+  chainId: typeof DIANA_CHAIN_ID;
+  guard: Address;
+  guardRuntimeCodeHash: Hex;
+  snapshot: BlockSnapshot;
+  scannedFromBlock: bigint;
+  scannedToBlock: bigint;
+  events: ProposalCreatedEvent[];
+  complete: boolean;
+  nextCursor: string | null;
+}
+
+interface Cursor {
+  version: 1;
+  guard: string;
+  guardCodeHash: string;
+  deploymentBlock: string;
+  pageBlocks: string;
+  snapshotNumber: string;
+  snapshotHash: string;
+  snapshotTimestamp: string;
+  nextBlock: string;
+}
+
+function fail(code: ChainReadError["code"], message: string): never {
+  throw new ChainReadError(code, message);
+}
+
+function checkedGuard(value: string): Address {
+  if (!isAddress(value)) fail("INVALID_INPUT", "guard must be a 20-byte address");
+  return getAddress(value);
+}
+
+function checkedCodeHash(value: string): Hex {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(value)) fail("INVALID_INPUT", "trusted guard runtime hash must be bytes32");
+  return value as Hex;
+}
+
+function encodeCursor(value: Cursor): string {
+  return `orriv-proposal-v1.${Buffer.from(JSON.stringify(value), "utf8").toString("base64url")}`;
+}
+
+function decodeCursor(value: string): Cursor {
+  try {
+    if (value.length > 2_048 || !value.startsWith("orriv-proposal-v1.")) throw new Error();
+    const decoded = Buffer.from(value.slice("orriv-proposal-v1.".length), "base64url").toString("utf8");
+    const cursor = JSON.parse(decoded) as Partial<Cursor>;
+    if (cursor.version !== 1 || typeof cursor.guard !== "string" || typeof cursor.guardCodeHash !== "string"
+      || typeof cursor.deploymentBlock !== "string" || typeof cursor.pageBlocks !== "string"
+      || typeof cursor.snapshotNumber !== "string" || typeof cursor.snapshotHash !== "string"
+      || typeof cursor.snapshotTimestamp !== "string" || typeof cursor.nextBlock !== "string") throw new Error();
+    for (const field of [cursor.deploymentBlock, cursor.pageBlocks, cursor.snapshotNumber, cursor.snapshotTimestamp, cursor.nextBlock]) {
+      if (!/^\d{1,78}$/.test(field)) throw new Error();
+    }
+    if (!/^0x[0-9a-fA-F]{40}$/.test(cursor.guard) || !/^0x[0-9a-fA-F]{64}$/.test(cursor.guardCodeHash)
+      || !/^0x[0-9a-fA-F]{64}$/.test(cursor.snapshotHash)) throw new Error();
+    if (BigInt(cursor.pageBlocks) < 1n || BigInt(cursor.pageBlocks) > MAX_PROPOSAL_PAGE_BLOCKS
+      || BigInt(cursor.snapshotTimestamp) > (1n << 64n) - 1n) throw new Error();
+    return cursor as Cursor;
+  } catch {
+    fail("INVALID_INPUT", "proposal event cursor is invalid");
+  }
+}
+
+function decodeProposalLog(log: ProposalLog, guard: Address, snapshot: BlockSnapshot): ProposalCreatedEvent {
+  if (log.removed === true || log.blockNumber === null || log.blockNumber < 0n || log.blockNumber > snapshot.number
+    || !log.blockHash || !/^0x[0-9a-fA-F]{64}$/.test(log.blockHash)
+    || !log.transactionHash || !/^0x[0-9a-fA-F]{64}$/.test(log.transactionHash)
+    || log.transactionIndex === null || log.transactionIndex < 0n || log.logIndex === null || log.logIndex < 0n
+    || !isAddress(log.address) || getAddress(log.address) !== guard) {
+    fail("MALFORMED_CHAIN_DATA", "proposal event log is incomplete or outside the pinned guard");
+  }
+  try {
+    const decoded = decodeEventLog({ abi: eventAbi, data: log.data as Hex, topics: log.topics as [Hex, ...Hex[]], strict: true });
+    if (decoded.eventName !== "ProposalCreated") fail("MALFORMED_CHAIN_DATA", "unexpected proposal event");
+    const args = decoded.args;
+    if (typeof args.proposalId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(args.proposalId)
+      || typeof args.nonce !== "bigint" || typeof args.proposer !== "string" || !isAddress(args.proposer)
+      || typeof args.expiry !== "bigint" || typeof args.required !== "number" || args.required < 1 || args.required > 16
+      || typeof args.actionHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(args.actionHash)) {
+      fail("MALFORMED_CHAIN_DATA", "proposal event fields are malformed");
+    }
+    return {
+      proposalId: args.proposalId as Hex,
+      nonce: args.nonce,
+      proposer: getAddress(args.proposer),
+      expiry: args.expiry,
+      requiredApprovals: args.required,
+      actionHash: args.actionHash as Hex,
+      blockNumber: log.blockNumber,
+      blockHash: log.blockHash as Hex,
+      transactionHash: log.transactionHash as Hex,
+      transactionIndex: log.transactionIndex,
+      logIndex: log.logIndex,
+    };
+  } catch (error) {
+    if (error instanceof ChainReadError) throw error;
+    fail("MALFORMED_CHAIN_DATA", "proposal event ABI could not be decoded");
+  }
+}
+
+export function createProposalEventReader(
+  reader: ProposalEventReader,
+  guardText: string,
+  trustedGuardRuntimeCodeHash: string,
+  guardDeploymentBlock: bigint,
+  pageBlocks: bigint = DEFAULT_PROPOSAL_PAGE_BLOCKS,
+) {
+  const guard = checkedGuard(guardText);
+  const trustedCodeHash = checkedCodeHash(trustedGuardRuntimeCodeHash);
+  if (guardDeploymentBlock < 0n) fail("INVALID_INPUT", "guard deployment block must be nonnegative");
+  if (pageBlocks < 1n || pageBlocks > MAX_PROPOSAL_PAGE_BLOCKS) fail("INVALID_INPUT", "proposal event page size is outside safe bounds");
+  const issuedCursors = new Set<string>();
+
+  async function assertNetworkAndPin(snapshot: BlockSnapshot): Promise<void> {
+    try {
+      if (await reader.getChainId() !== DIANA_CHAIN_ID) fail("WRONG_NETWORK", `expected Diana EVM chain ${DIANA_CHAIN_ID}`);
+      const runtime = await reader.getBytecode(guard, snapshot);
+      if (!runtime || keccak256(runtime).toLowerCase() !== trustedCodeHash.toLowerCase()) {
+        fail("MALFORMED_CHAIN_DATA", "guard runtime code does not match the trusted deployment pin");
+      }
+    } catch (error) {
+      if (error instanceof ChainReadError) throw error;
+      fail("CHAIN_UNAVAILABLE", "Diana guard event read failed");
+    }
+  }
+
+  async function assertCanonical(snapshot: BlockSnapshot): Promise<void> {
+    try {
+      const current = await reader.getBlock(snapshot.number);
+      if (current.number !== snapshot.number || current.hash.toLowerCase() !== snapshot.hash.toLowerCase()
+        || current.timestamp !== snapshot.timestamp) {
+        fail("CHAIN_UNAVAILABLE", "proposal event snapshot was reorganized; restart pagination");
+      }
+    } catch (error) {
+      if (error instanceof ChainReadError) throw error;
+      fail("CHAIN_UNAVAILABLE", "proposal event snapshot canonicality could not be confirmed");
+    }
+  }
+
+  async function list(cursorText?: string): Promise<ProposalEventPage> {
+    let snapshot: BlockSnapshot;
+    let nextBlock = guardDeploymentBlock;
+    if (cursorText !== undefined) {
+      const cursor = decodeCursor(cursorText);
+      if (!issuedCursors.has(cursorText)) fail("INVALID_INPUT", "proposal event cursor is unknown or expired; restart pagination from the deployment block");
+      if (cursor.guard.toLowerCase() !== guard.toLowerCase()
+        || cursor.guardCodeHash.toLowerCase() !== trustedCodeHash.toLowerCase()
+        || BigInt(cursor.deploymentBlock) !== guardDeploymentBlock || BigInt(cursor.pageBlocks) !== pageBlocks) {
+        fail("INVALID_INPUT", "proposal event cursor belongs to another guard or scan configuration");
+      }
+      snapshot = {
+        number: BigInt(cursor.snapshotNumber),
+        hash: cursor.snapshotHash as Hex,
+        timestamp: BigInt(cursor.snapshotTimestamp),
+      };
+      nextBlock = BigInt(cursor.nextBlock);
+      if (nextBlock < guardDeploymentBlock || nextBlock > snapshot.number + 1n) fail("INVALID_INPUT", "proposal event cursor block is invalid");
+    } else {
+      try {
+        const number = await reader.getBlockNumber();
+        snapshot = await reader.getBlock(number);
+        if (snapshot.number !== number || !/^0x[0-9a-fA-F]{64}$/.test(snapshot.hash)) fail("MALFORMED_CHAIN_DATA", "malformed proposal event snapshot");
+      } catch (error) {
+        if (error instanceof ChainReadError) throw error;
+        fail("CHAIN_UNAVAILABLE", "Diana proposal event snapshot unavailable");
+      }
+    }
+    if (snapshot.number < guardDeploymentBlock) fail("MALFORMED_CHAIN_DATA", "snapshot predates the configured guard deployment block");
+    await assertNetworkAndPin(snapshot);
+    await assertCanonical(snapshot);
+    if (nextBlock > snapshot.number) {
+      return {
+        chainId: DIANA_CHAIN_ID,
+        guard,
+        guardRuntimeCodeHash: trustedCodeHash,
+        snapshot,
+        scannedFromBlock: nextBlock,
+        scannedToBlock: snapshot.number,
+        events: [],
+        complete: true,
+        nextCursor: null,
+      };
+    }
+
+    const fromBlock = nextBlock;
+    const toBlock = nextBlock + pageBlocks - 1n < snapshot.number ? nextBlock + pageBlocks - 1n : snapshot.number;
+    let logs: readonly ProposalLog[];
+    try {
+      logs = await reader.getProposalCreatedLogs(guard, fromBlock, toBlock);
+    } catch {
+      fail("CHAIN_UNAVAILABLE", "Diana proposal event page could not be read; continuation is unavailable");
+    }
+    const deduplicated = new Map<string, ProposalCreatedEvent>();
+    for (const log of logs) {
+      const event = decodeProposalLog(log, guard, snapshot);
+      if (event.blockNumber < fromBlock || event.blockNumber > toBlock) fail("MALFORMED_CHAIN_DATA", "provider returned proposal event outside requested block range");
+      const identity = `${event.blockHash.toLowerCase()}:${event.logIndex}`;
+      const prior = deduplicated.get(identity);
+      if (prior) {
+        if (prior.transactionHash.toLowerCase() !== event.transactionHash.toLowerCase()
+          || prior.blockNumber !== event.blockNumber || prior.transactionIndex !== event.transactionIndex
+          || prior.proposalId.toLowerCase() !== event.proposalId.toLowerCase() || prior.nonce !== event.nonce
+          || prior.proposer.toLowerCase() !== event.proposer.toLowerCase() || prior.expiry !== event.expiry
+          || prior.requiredApprovals !== event.requiredApprovals || prior.actionHash.toLowerCase() !== event.actionHash.toLowerCase()) {
+          fail("MALFORMED_CHAIN_DATA", "conflicting duplicate proposal log identity");
+        }
+        continue;
+      }
+      deduplicated.set(identity, event);
+    }
+    const events = [...deduplicated.values()].sort((a, b) => a.blockNumber < b.blockNumber ? -1
+      : a.blockNumber > b.blockNumber ? 1
+        : a.transactionIndex < b.transactionIndex ? -1
+          : a.transactionIndex > b.transactionIndex ? 1
+            : a.logIndex < b.logIndex ? -1 : a.logIndex > b.logIndex ? 1 : 0);
+    const eventBlocks = [...new Set(events.map((event) => event.blockNumber))];
+    for (const eventBlock of eventBlocks) {
+      try {
+        const canonical = await reader.getBlock(eventBlock);
+        const sameBlockEvents = events.filter((event) => event.blockNumber === eventBlock);
+        if (!canonical.hash || sameBlockEvents.some((event) => canonical.hash.toLowerCase() !== event.blockHash.toLowerCase())) {
+          fail("CHAIN_UNAVAILABLE", "proposal event block hash is not canonical; restart pagination");
+        }
+      } catch (error) {
+        if (error instanceof ChainReadError) throw error;
+        fail("CHAIN_UNAVAILABLE", "proposal event block canonicality could not be confirmed");
+      }
+    }
+    await assertCanonical(snapshot);
+    const following = toBlock + 1n;
+    const complete = following > snapshot.number;
+    if (cursorText) {
+      issuedCursors.delete(cursorText);
+      issuedCursors.add(cursorText);
+    }
+    const nextCursor = complete ? null : encodeCursor({
+      version: 1,
+      guard: guard.toLowerCase(),
+      guardCodeHash: trustedCodeHash.toLowerCase(),
+      deploymentBlock: guardDeploymentBlock.toString(),
+      pageBlocks: pageBlocks.toString(),
+      snapshotNumber: snapshot.number.toString(),
+      snapshotHash: snapshot.hash.toLowerCase(),
+      snapshotTimestamp: snapshot.timestamp.toString(),
+      nextBlock: following.toString(),
+    });
+    if (nextCursor) {
+      if (issuedCursors.size >= MAX_ISSUED_CURSORS) {
+        const oldest = issuedCursors.values().next().value;
+        if (oldest !== undefined) issuedCursors.delete(oldest);
+      }
+      issuedCursors.add(nextCursor);
+    }
+    return { chainId: DIANA_CHAIN_ID, guard, guardRuntimeCodeHash: trustedCodeHash, snapshot, scannedFromBlock: fromBlock, scannedToBlock: toBlock, events, complete, nextCursor };
+  }
+
+  return { list };
+}
+
+const dianaChain = defineChain({
+  id: DIANA_CHAIN_ID,
+  name: "QoreChain Diana",
+  nativeCurrency: { name: "QOR", symbol: "QOR", decimals: 18 },
+  rpcUrls: { default: { http: [DIANA_RPC_URL] } },
+});
+
+export function createDianaHttpProposalEventReader(guardText: string, rpcUrl: string = DIANA_RPC_URL): ProposalEventReader {
+  const guard = checkedGuard(guardText);
+  let client;
+  try {
+    const url = new URL(rpcUrl);
+    if (url.protocol !== "https:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") fail("INVALID_INPUT", "RPC URL must use HTTPS unless it is a local development endpoint");
+    client = createPublicClient({ chain: dianaChain, transport: http(rpcUrl, { timeout: 12_000 }) });
+  } catch (error) {
+    if (error instanceof ChainReadError) throw error;
+    fail("INVALID_INPUT", "RPC URL is invalid");
+  }
+  return {
+    getChainId: () => client.getChainId(),
+    getBlockNumber: () => client.getBlockNumber(),
+    getBlock: async (blockNumber) => {
+      const block = await client.getBlock({ blockNumber });
+      if (!block.hash) fail("MALFORMED_CHAIN_DATA", "Diana returned a block without a hash");
+      return { number: block.number, hash: block.hash, timestamp: block.timestamp };
+    },
+    getBytecode: (address, snapshot) => client.getBytecode({ address, blockHash: snapshot.hash, requireCanonical: true }),
+    getProposalCreatedLogs: async (address, fromBlock, toBlock) => {
+      const logs = await client.getLogs({ address, event: eventAbi[0], fromBlock, toBlock });
+      return logs.map((log) => ({
+        address: log.address,
+        topics: log.topics,
+        data: log.data,
+        blockNumber: log.blockNumber,
+        blockHash: log.blockHash,
+        transactionHash: log.transactionHash,
+        transactionIndex: log.transactionIndex === null ? null : BigInt(log.transactionIndex),
+        logIndex: log.logIndex === null ? null : BigInt(log.logIndex),
+        removed: log.removed,
+      }));
+    },
+  };
+}
+
+export const PROPOSAL_CREATED_TOPIC = eventTopic;

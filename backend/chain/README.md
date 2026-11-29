@@ -12,6 +12,8 @@ Guard runtime hash is required and must come from a trusted deployment record or
 
 `src/actions.ts` also prepares unsigned Diana transaction requests for the guard's typed proposal, approval, execution and withdrawal calls. It accepts no arbitrary calldata, performs no signing or broadcasting, and holds no keys. A request is not authorization or a preflight: callers must independently verify the guard using the gateway's trusted runtime pin, refresh the proposal, signer, policy, target and scoped-window state, and reconcile receipts and target readback. A caller-supplied timestamp is only a local expiry hint; the contract is authoritative.
 
+`src/proposal-events.ts` discovers `ProposalCreated` events for a trusted guard. `createProposalEventReader(reader, guard, trustedRuntimeHash, deploymentBlock, pageBlocks)` requires the configured chain, guard runtime pin and deployment block. `list(cursor?)` returns a page with its canonical block snapshot, inclusive scan range, decoded creation events and either a deterministic continuation cursor or `complete: true`. Ranges are inclusive and at most 5,000 blocks. Empty pages that do not reach the pinned snapshot remain incomplete. Continuations keep the original snapshot and fail on a snapshot or event-block reorg; each event block hash is checked against canonical block data. Cursors are validated against state issued by the same reader instance, so keep that instance alive for the duration of pagination. The reader keeps a 4,096-cursor FIFO cache: long scans continue as newer cursors evict old ones, while a retry using an evicted cursor fails explicitly and must restart at deployment. Conflicting duplicates for the same block hash and log index fail closed. Do not combine this event page with `getProposal()` as though they were one atomic read: that method takes its own snapshot. Re-read each proposal by ID and reconcile the returned status at its own block before presenting a current queue state. This reader reports proposal creation only and invents no status.
+
 The package does not include wallet integration, approval submission, or a complete B04/B05 application flow. Chain reads use public data only.
 
 ## Checks
@@ -38,3 +40,13 @@ npm run smoke
 ```
 
 `ORRIV_DIANA_RPC_URL` may select another HTTPS Diana endpoint; it is never printed. `ORRIV_PROPOSAL_ID` optionally adds one proposal read. `ORRIV_REGISTRY_ENTRY_ACCOUNT` optionally reads that address from the configured registry target. `ORRIV_REGISTRATION_SCAN_MAX_BLOCKS` can raise the bounded event scan window when needed. The smoke emits public addresses, key fingerprints, state, code hashes and snapshot blocks. It sends no transaction.
+
+Run proposal event discovery against the same trusted guard inputs with:
+
+```sh
+ORRIV_GUARD_ADDRESS=0x... \
+ORRIV_GUARD_RUNTIME_CODE_HASH=0x... \
+ORRIV_GUARD_DEPLOYMENT_BLOCK=123456 \
+ORRIV_PROPOSAL_PAGE_BLOCKS=5000 \
+node --experimental-strip-types src/proposal-events-smoke.ts
+```
