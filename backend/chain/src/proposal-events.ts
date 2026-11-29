@@ -14,9 +14,10 @@ import { DIANA_CHAIN_ID, DIANA_RPC_URL, type BlockSnapshot, ChainReadError } fro
 
 const eventAbi = parseAbi([
   "event ProposalCreated(bytes32 indexed proposalId,uint256 indexed nonce,address indexed proposer,uint64 expiry,uint8 required,bytes32 actionHash)",
+  "event ApprovalRecorded(bytes32 indexed proposalId,address indexed signer,bytes32 fingerprint,uint8 approvals)",
+  "event ProposalExecuted(bytes32 indexed proposalId,uint8 kind,address indexed target)",
+  "event ProposalCancelled(bytes32 indexed proposalId,address indexed by)",
 ]);
-const eventSignature = "ProposalCreated(bytes32,uint256,address,uint64,uint8,bytes32)";
-const eventTopic = keccak256(new TextEncoder().encode(eventSignature)) as Hex;
 export const DEFAULT_PROPOSAL_PAGE_BLOCKS = 1_000n;
 export const MAX_PROPOSAL_PAGE_BLOCKS = 5_000n;
 const MAX_ISSUED_CURSORS = 4_096;
@@ -41,19 +42,50 @@ export interface ProposalEventReader {
   getProposalCreatedLogs(address: Address, fromBlock: bigint, toBlock: bigint): Promise<readonly ProposalLog[]>;
 }
 
-export interface ProposalCreatedEvent {
+export interface ProposalHistoryEventReader extends Omit<ProposalEventReader, "getProposalCreatedLogs"> {
+  getProposalLogs(address: Address, fromBlock: bigint, toBlock: bigint): Promise<readonly ProposalLog[]>;
+}
+
+interface ProposalLogPosition {
   proposalId: Hex;
-  nonce: bigint;
-  proposer: Address;
-  expiry: bigint;
-  requiredApprovals: number;
-  actionHash: Hex;
   blockNumber: bigint;
   blockHash: Hex;
   transactionHash: Hex;
   transactionIndex: bigint;
   logIndex: bigint;
 }
+
+export interface ProposalCreatedEvent extends ProposalLogPosition {
+  nonce: bigint;
+  proposer: Address;
+  expiry: bigint;
+  requiredApprovals: number;
+  actionHash: Hex;
+}
+
+export interface ProposalHistoryCreatedEvent extends ProposalCreatedEvent {
+  eventName: "ProposalCreated";
+}
+
+export interface ApprovalRecordedEvent extends ProposalLogPosition {
+  eventName: "ApprovalRecorded";
+  signer: Address;
+  fingerprint: Hex;
+  approvals: number;
+}
+
+export interface ProposalExecutedEvent extends ProposalLogPosition {
+  eventName: "ProposalExecuted";
+  kind: number;
+  target: Address;
+}
+
+export interface ProposalCancelledEvent extends ProposalLogPosition {
+  eventName: "ProposalCancelled";
+  by: Address;
+}
+
+export type ProposalHistoryEvent = ProposalHistoryCreatedEvent | ApprovalRecordedEvent | ProposalExecutedEvent | ProposalCancelledEvent;
 
 export interface ProposalEventPage {
   chainId: typeof DIANA_CHAIN_ID;
@@ -65,6 +97,10 @@ export interface ProposalEventPage {
   events: ProposalCreatedEvent[];
   complete: boolean;
   nextCursor: string | null;
+}
+
+export interface ProposalHistoryEventPage extends Omit<ProposalEventPage, "events"> {
+  events: ProposalHistoryEvent[];
 }
 
 interface Cursor {
@@ -119,7 +155,7 @@ function decodeCursor(value: string): Cursor {
   }
 }
 
-function decodeProposalLog(log: ProposalLog, guard: Address, snapshot: BlockSnapshot): ProposalCreatedEvent {
+function decodeProposalLog(log: ProposalLog, guard: Address, snapshot: BlockSnapshot): ProposalHistoryEvent {
   if (log.removed === true || log.blockNumber === null || log.blockNumber < 0n || log.blockNumber > snapshot.number
     || !log.blockHash || !/^0x[0-9a-fA-F]{64}$/.test(log.blockHash)
     || !log.transactionHash || !/^0x[0-9a-fA-F]{64}$/.test(log.transactionHash)
@@ -129,35 +165,36 @@ function decodeProposalLog(log: ProposalLog, guard: Address, snapshot: BlockSnap
   }
   try {
     const decoded = decodeEventLog({ abi: eventAbi, data: log.data as Hex, topics: log.topics as [Hex, ...Hex[]], strict: true });
-    if (decoded.eventName !== "ProposalCreated") fail("MALFORMED_CHAIN_DATA", "unexpected proposal event");
-    const args = decoded.args;
-    if (typeof args.proposalId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(args.proposalId)
-      || typeof args.nonce !== "bigint" || typeof args.proposer !== "string" || !isAddress(args.proposer)
-      || typeof args.expiry !== "bigint" || typeof args.required !== "number" || args.required < 1 || args.required > 16
-      || typeof args.actionHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(args.actionHash)) {
-      fail("MALFORMED_CHAIN_DATA", "proposal event fields are malformed");
+    const args = decoded.args as Record<string, unknown>;
+    if (typeof args.proposalId !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(args.proposalId)) fail("MALFORMED_CHAIN_DATA", "proposal event fields are malformed");
+    const position = { eventName: decoded.eventName, proposalId: args.proposalId as Hex, blockNumber: log.blockNumber,
+      blockHash: log.blockHash as Hex, transactionHash: log.transactionHash as Hex,
+      transactionIndex: log.transactionIndex, logIndex: log.logIndex };
+    switch (decoded.eventName) {
+      case "ProposalCreated":
+        if (typeof args.nonce !== "bigint" || typeof args.proposer !== "string" || !isAddress(args.proposer)
+          || typeof args.expiry !== "bigint" || typeof args.required !== "number" || args.required < 1 || args.required > 16
+          || typeof args.actionHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(args.actionHash)) fail("MALFORMED_CHAIN_DATA", "proposal event fields are malformed");
+        return { ...position, eventName: decoded.eventName, nonce: args.nonce, proposer: getAddress(args.proposer), expiry: args.expiry, requiredApprovals: args.required, actionHash: args.actionHash as Hex };
+      case "ApprovalRecorded":
+        if (typeof args.signer !== "string" || !isAddress(args.signer) || typeof args.fingerprint !== "string"
+          || !/^0x[0-9a-fA-F]{64}$/.test(args.fingerprint) || typeof args.approvals !== "number" || args.approvals < 1 || args.approvals > 16) fail("MALFORMED_CHAIN_DATA", "approval event fields are malformed");
+        return { ...position, eventName: decoded.eventName, signer: getAddress(args.signer), fingerprint: args.fingerprint as Hex, approvals: args.approvals };
+      case "ProposalExecuted":
+        if (typeof args.kind !== "number" || args.kind < 0 || args.kind > 9 || typeof args.target !== "string" || !isAddress(args.target)) fail("MALFORMED_CHAIN_DATA", "execution event fields are malformed");
+        return { ...position, eventName: decoded.eventName, kind: args.kind, target: getAddress(args.target) };
+      case "ProposalCancelled":
+        if (typeof args.by !== "string" || !isAddress(args.by)) fail("MALFORMED_CHAIN_DATA", "cancellation event fields are malformed");
+        return { ...position, eventName: decoded.eventName, by: getAddress(args.by) };
     }
-    return {
-      proposalId: args.proposalId as Hex,
-      nonce: args.nonce,
-      proposer: getAddress(args.proposer),
-      expiry: args.expiry,
-      requiredApprovals: args.required,
-      actionHash: args.actionHash as Hex,
-      blockNumber: log.blockNumber,
-      blockHash: log.blockHash as Hex,
-      transactionHash: log.transactionHash as Hex,
-      transactionIndex: log.transactionIndex,
-      logIndex: log.logIndex,
-    };
   } catch (error) {
     if (error instanceof ChainReadError) throw error;
     fail("MALFORMED_CHAIN_DATA", "proposal event ABI could not be decoded");
   }
 }
 
-export function createProposalEventReader(
-  reader: ProposalEventReader,
+export function createProposalHistoryReader(
+  reader: ProposalHistoryEventReader,
   guardText: string,
   trustedGuardRuntimeCodeHash: string,
   guardDeploymentBlock: bigint,
@@ -195,7 +232,7 @@ export function createProposalEventReader(
     }
   }
 
-  async function list(cursorText?: string): Promise<ProposalEventPage> {
+  async function list(cursorText?: string): Promise<ProposalHistoryEventPage> {
     let snapshot: BlockSnapshot;
     let nextBlock = guardDeploymentBlock;
     if (cursorText !== undefined) {
@@ -244,22 +281,18 @@ export function createProposalEventReader(
     const toBlock = nextBlock + pageBlocks - 1n < snapshot.number ? nextBlock + pageBlocks - 1n : snapshot.number;
     let logs: readonly ProposalLog[];
     try {
-      logs = await reader.getProposalCreatedLogs(guard, fromBlock, toBlock);
+      logs = await reader.getProposalLogs(guard, fromBlock, toBlock);
     } catch {
       fail("CHAIN_UNAVAILABLE", "Diana proposal event page could not be read; continuation is unavailable");
     }
-    const deduplicated = new Map<string, ProposalCreatedEvent>();
+    const deduplicated = new Map<string, ProposalHistoryEvent>();
     for (const log of logs) {
       const event = decodeProposalLog(log, guard, snapshot);
       if (event.blockNumber < fromBlock || event.blockNumber > toBlock) fail("MALFORMED_CHAIN_DATA", "provider returned proposal event outside requested block range");
       const identity = `${event.blockHash.toLowerCase()}:${event.logIndex}`;
       const prior = deduplicated.get(identity);
       if (prior) {
-        if (prior.transactionHash.toLowerCase() !== event.transactionHash.toLowerCase()
-          || prior.blockNumber !== event.blockNumber || prior.transactionIndex !== event.transactionIndex
-          || prior.proposalId.toLowerCase() !== event.proposalId.toLowerCase() || prior.nonce !== event.nonce
-          || prior.proposer.toLowerCase() !== event.proposer.toLowerCase() || prior.expiry !== event.expiry
-          || prior.requiredApprovals !== event.requiredApprovals || prior.actionHash.toLowerCase() !== event.actionHash.toLowerCase()) {
+        if (JSON.stringify(prior, (_, value) => typeof value === "bigint" ? value.toString() : value) !== JSON.stringify(event, (_, value) => typeof value === "bigint" ? value.toString() : value)) {
           fail("MALFORMED_CHAIN_DATA", "conflicting duplicate proposal log identity");
         }
         continue;
@@ -276,7 +309,7 @@ export function createProposalEventReader(
       try {
         const canonical = await reader.getBlock(eventBlock);
         const sameBlockEvents = events.filter((event) => event.blockNumber === eventBlock);
-        if (!canonical.hash || sameBlockEvents.some((event) => canonical.hash.toLowerCase() !== event.blockHash.toLowerCase())) {
+        if (canonical.number !== eventBlock || !canonical.hash || sameBlockEvents.some((event) => canonical.hash.toLowerCase() !== event.blockHash.toLowerCase())) {
           fail("CHAIN_UNAVAILABLE", "proposal event block hash is not canonical; restart pagination");
         }
       } catch (error) {
@@ -315,6 +348,27 @@ export function createProposalEventReader(
   return { list };
 }
 
+export function createProposalEventReader(
+  reader: ProposalEventReader,
+  guardText: string,
+  trustedGuardRuntimeCodeHash: string,
+  guardDeploymentBlock: bigint,
+  pageBlocks: bigint = DEFAULT_PROPOSAL_PAGE_BLOCKS,
+) {
+  const history = createProposalHistoryReader({ ...reader, getProposalLogs: reader.getProposalCreatedLogs }, guardText,
+    trustedGuardRuntimeCodeHash, guardDeploymentBlock, pageBlocks);
+  return {
+    async list(cursor?: string): Promise<Omit<ProposalEventPage, "events"> & { events: ProposalCreatedEvent[] }> {
+      const page = await history.list(cursor);
+      return { ...page, events: page.events.map((event) => {
+        if (event.eventName !== "ProposalCreated") fail("MALFORMED_CHAIN_DATA", "creation-only proposal reader received a non-creation event");
+        const { eventName: _eventName, ...createdEvent } = event;
+        return createdEvent;
+      }) };
+    },
+  };
+}
+
 const dianaChain = defineChain({
   id: DIANA_CHAIN_ID,
   name: "QoreChain Diana",
@@ -322,7 +376,7 @@ const dianaChain = defineChain({
   rpcUrls: { default: { http: [DIANA_RPC_URL] } },
 });
 
-export function createDianaHttpProposalEventReader(guardText: string, rpcUrl: string = DIANA_RPC_URL): ProposalEventReader {
+export function createDianaHttpProposalEventReader(guardText: string, rpcUrl: string = DIANA_RPC_URL): ProposalEventReader & ProposalHistoryEventReader {
   const guard = checkedGuard(guardText);
   let client;
   try {
@@ -359,7 +413,12 @@ export function createDianaHttpProposalEventReader(guardText: string, rpcUrl: st
         removed: log.removed,
       }));
     },
+    getProposalLogs: async (address, fromBlock, toBlock) => {
+      const logs = await client.getLogs({ address, events: eventAbi, fromBlock, toBlock });
+      return logs.map((log) => ({ address: log.address, topics: log.topics, data: log.data, blockNumber: log.blockNumber,
+        blockHash: log.blockHash, transactionHash: log.transactionHash,
+        transactionIndex: log.transactionIndex === null ? null : BigInt(log.transactionIndex),
+        logIndex: log.logIndex === null ? null : BigInt(log.logIndex), removed: log.removed }));
+    },
   };
 }
-
-export const PROPOSAL_CREATED_TOPIC = eventTopic;

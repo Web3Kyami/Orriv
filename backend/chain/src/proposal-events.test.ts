@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { encodeAbiParameters, encodeEventTopics, getAddress, keccak256, parseAbi, parseAbiParameters, type Hex } from "viem";
-import { createDianaHttpProposalEventReader, createProposalEventReader, type ProposalEventReader, type ProposalLog } from "./proposal-events.ts";
+import { createDianaHttpProposalEventReader, createProposalEventReader, createProposalHistoryReader, type ProposalEventReader, type ProposalHistoryEventReader, type ProposalLog } from "./proposal-events.ts";
 
 const guard = "0x6268EB922444274C3Ee73d7F475a328f52c35c0F" as const;
 const proposer = getAddress("0x00000000000000000000000000000000000000a1");
@@ -11,6 +11,9 @@ const snapshotHash = ("0x" + "1".repeat(64)) as Hex;
 const deploymentBlock = 100n;
 const eventAbi = parseAbi([
   "event ProposalCreated(bytes32 indexed proposalId,uint256 indexed nonce,address indexed proposer,uint64 expiry,uint8 required,bytes32 actionHash)",
+  "event ApprovalRecorded(bytes32 indexed proposalId,address indexed signer,bytes32 fingerprint,uint8 approvals)",
+  "event ProposalExecuted(bytes32 indexed proposalId,uint8 kind,address indexed target)",
+  "event ProposalCancelled(bytes32 indexed proposalId,address indexed by)",
 ]);
 const hashAt = (number: bigint): Hex => ("0x" + number.toString(16).padStart(64, "0")) as Hex;
 
@@ -31,19 +34,36 @@ function proposalLog(nonce: bigint, blockNumber: bigint, logIndex: bigint): Prop
   };
 }
 
-function fixture(overrides: Partial<ProposalEventReader> = {}): ProposalEventReader {
+function guardEventLog(eventName: "ApprovalRecorded" | "ProposalExecuted" | "ProposalCancelled", blockNumber: bigint, logIndex: bigint): ProposalLog {
+  const proposalId = hashAt(55n);
+  const topics = eventName === "ApprovalRecorded"
+    ? encodeEventTopics({ abi: eventAbi, eventName, args: { proposalId, signer: proposer } })
+    : eventName === "ProposalExecuted"
+      ? encodeEventTopics({ abi: eventAbi, eventName, args: { proposalId, target: proposer } })
+      : encodeEventTopics({ abi: eventAbi, eventName, args: { proposalId, by: proposer } });
+  const data = eventName === "ApprovalRecorded"
+    ? encodeAbiParameters(parseAbiParameters("bytes32 fingerprint,uint8 approvals"), [hashAt(77n), 2])
+    : eventName === "ProposalExecuted"
+      ? encodeAbiParameters(parseAbiParameters("uint8 kind"), [1])
+      : "0x";
+  return { address: guard, topics: topics.filter((topic): topic is Hex => typeof topic === "string"), data,
+    blockNumber, blockHash: hashAt(blockNumber), transactionHash: hashAt(9n), transactionIndex: 0n, logIndex };
+}
+
+function fixture(overrides: Partial<ProposalEventReader & ProposalHistoryEventReader> = {}): ProposalEventReader & ProposalHistoryEventReader {
   return {
     getChainId: async () => 9800,
     getBlockNumber: async () => 104n,
     getBlock: async (number) => ({ number, hash: number === 104n ? snapshotHash : hashAt(number), timestamp: 1_800_000_000n }),
     getBytecode: async () => code,
     getProposalCreatedLogs: async (_address, from, to) => [proposalLog(1n, from, 0n)].filter((log) => log.blockNumber! <= to),
+    getProposalLogs: async (_address, from, to) => [proposalLog(1n, from, 0n)].filter((log) => log.blockNumber! <= to),
     ...overrides,
   };
 }
 
-function reader(source: ProposalEventReader, pageBlocks = 2n) {
-  return createProposalEventReader(source, guard, codeHash, deploymentBlock, pageBlocks);
+function reader(source: ProposalEventReader & ProposalHistoryEventReader, pageBlocks = 2n) {
+  return createProposalHistoryReader(source, guard, codeHash, deploymentBlock, pageBlocks);
 }
 
 test("proposal HTTP reader rejects credentials, ambiguous schemes, and nonlocal cleartext", () => {
@@ -55,12 +75,12 @@ test("proposal HTTP reader rejects credentials, ambiguous schemes, and nonlocal 
   assert.doesNotThrow(() => createDianaHttpProposalEventReader(guard, "http://localhost:8545"));
 });
 
-test("first page is block-bounded, ordered, pinned, and exposes continuation when incomplete", async () => {
+test("first page is block-bounded, ordered across guard event types, pinned, and exposes continuation", async () => {
   const queried: Array<[bigint, bigint]> = [];
   const api = reader(fixture({
-    getProposalCreatedLogs: async (_address, from, to) => {
+    getProposalLogs: async (_address, from, to) => {
       queried.push([from, to]);
-      return [proposalLog(2n, from, 1n), proposalLog(1n, from, 0n)];
+      return [guardEventLog("ProposalCancelled", from, 2n), proposalLog(2n, from, 1n), proposalLog(1n, from, 0n), guardEventLog("ApprovalRecorded", from, 3n), guardEventLog("ProposalExecuted", from + 1n, 0n)];
     },
   }));
   const page = await api.list();
@@ -70,14 +90,60 @@ test("first page is block-bounded, ordered, pinned, and exposes continuation whe
   assert.equal(page.complete, false);
   assert.ok(page.nextCursor);
   assert.equal(page.snapshot.hash, snapshotHash);
-  assert.deepEqual(page.events.map((event) => event.nonce), [1n, 2n]);
+  assert.deepEqual(page.events.map((event) => event.eventName), ["ProposalCreated", "ProposalCreated", "ProposalCancelled", "ApprovalRecorded", "ProposalExecuted"]);
+  assert.equal(page.events[2]?.eventName === "ProposalCancelled" ? page.events[2].by : null, proposer);
+});
+
+test("same identity duplicate must agree on event type and decoded payload", async () => {
+  const api = reader(fixture({ getProposalLogs: async () => [guardEventLog("ProposalCancelled", 100n, 0n), guardEventLog("ProposalExecuted", 100n, 0n)] }));
+  await assert.rejects(api.list(), /conflicting duplicate proposal log identity/);
+});
+
+test("malformed approval event data fails closed", async () => {
+  const malformed = guardEventLog("ApprovalRecorded", 100n, 0n);
+  const api = reader(fixture({ getProposalLogs: async () => [{ ...malformed, data: "0x1234" }] }));
+  await assert.rejects(api.list(), /could not be decoded/);
+});
+
+test("approval counters and execution kinds outside contract enums fail closed", async () => {
+  const approval = guardEventLog("ApprovalRecorded", 100n, 0n);
+  const invalidApproval = { ...approval, data: encodeAbiParameters(parseAbiParameters("bytes32 fingerprint,uint8 approvals"), [hashAt(77n), 0]) };
+  await assert.rejects(reader(fixture({ getProposalLogs: async () => [invalidApproval] })).list(), /approval event fields are malformed/);
+  const execution = guardEventLog("ProposalExecuted", 100n, 0n);
+  const invalidKind = { ...execution, data: encodeAbiParameters(parseAbiParameters("uint8 kind"), [10]) };
+  await assert.rejects(reader(fixture({ getProposalLogs: async () => [invalidKind] })).list(), /execution event fields are malformed/);
+});
+
+test("legacy creation reader keeps the original event object shape", async () => {
+  const source = fixture();
+  const page = await createProposalEventReader(source, guard, codeHash, deploymentBlock, 2n).list();
+  assert.deepEqual(Object.keys(page.events[0]!).sort(), ["actionHash", "blockHash", "blockNumber", "expiry", "logIndex", "nonce", "proposer", "proposalId", "requiredApprovals", "transactionHash", "transactionIndex"].sort());
+});
+
+test("lifecycle events are rejected when their block hash is no longer canonical", async () => {
+  const api = reader(fixture({
+    getBlockNumber: async () => 100n,
+    getBlock: async (number) => ({ number, hash: number === 100n ? snapshotHash : hashAt(number), timestamp: 1_800_000_000n }),
+    getProposalLogs: async () => [guardEventLog("ProposalCancelled", 100n, 0n)],
+  }));
+  await assert.rejects(api.list(), /event block hash is not canonical/);
+});
+
+test("canonical block lookup must return the requested event height", async () => {
+  let blockReads = 0;
+  const api = reader(fixture({
+    getBlockNumber: async () => 100n,
+    getBlock: async (number) => ({ number: ++blockReads <= 2 ? number : 99n, hash: hashAt(100n), timestamp: 1_800_000_000n }),
+    getProposalLogs: async () => [guardEventLog("ProposalCancelled", 100n, 0n)],
+  }));
+  await assert.rejects(api.list(), /event block hash is not canonical/);
 });
 
 test("empty bounded page remains incomplete and continuation keeps original snapshot", async () => {
   let requestedTo = 0n;
   let tipReads = 0;
   const source = fixture({
-    getProposalCreatedLogs: async () => [],
+    getProposalLogs: async () => [],
     getBlockNumber: async () => { tipReads++; return 999n; },
     getBlock: async (number) => ({ number, hash: snapshotHash, timestamp: 1_800_000_000n }),
   });
@@ -86,7 +152,7 @@ test("empty bounded page remains incomplete and continuation keeps original snap
   assert.equal(first.events.length, 0);
   assert.equal(first.complete, false);
   assert.ok(first.nextCursor);
-  source.getProposalCreatedLogs = async (_address, _from, to) => { requestedTo = to; return []; };
+  source.getProposalLogs = async (_address, _from, to) => { requestedTo = to; return []; };
   const second = await api.list(first.nextCursor);
   assert.equal(second.snapshot.number, 999n);
   assert.equal(second.snapshot.hash, snapshotHash);
@@ -99,7 +165,7 @@ test("complete scan stops at its pinned snapshot and deduplicates log identities
   const api = reader(fixture({
     getBlockNumber: async () => 101n,
     getBlock: async (number) => ({ number, hash: number === 100n ? hashAt(number) : snapshotHash, timestamp: 1_800_000_000n }),
-    getProposalCreatedLogs: async () => {
+    getProposalLogs: async () => {
       const one = proposalLog(1n, 100n, 0n);
       return [one, one];
     },
@@ -126,7 +192,7 @@ test("reader rejects noncanonical log block hashes even when snapshot remains ca
   const api = reader(fixture({
     getBlockNumber: async () => 100n,
     getBlock: async (number) => ({ number, hash: number === 100n ? snapshotHash : ("0x" + "3".repeat(64)) as Hex, timestamp: 1_800_000_000n }),
-    getProposalCreatedLogs: async () => [proposalLog(1n, 100n, 0n)],
+    getProposalLogs: async () => [proposalLog(1n, 100n, 0n)],
   }));
   await assert.rejects(api.list(), /event block hash is not canonical/);
 });
@@ -163,7 +229,7 @@ test("continuation rejects tampered next-block cursor values", async () => {
 
 test("every event at a height must carry that height's canonical hash", async () => {
   const api = reader(fixture({
-    getProposalCreatedLogs: async () => {
+    getProposalLogs: async () => {
       const good = proposalLog(1n, 100n, 0n);
       const bad = { ...proposalLog(2n, 100n, 1n), blockHash: ("0x" + "f".repeat(64)) as Hex };
       return [good, bad];
@@ -174,7 +240,7 @@ test("every event at a height must carry that height's canonical hash", async ()
 
 test("same physical log identity with conflicting transaction or payload is malformed", async () => {
   const api = reader(fixture({
-    getProposalCreatedLogs: async () => [proposalLog(1n, 100n, 0n), proposalLog(2n, 100n, 0n)],
+    getProposalLogs: async () => [proposalLog(1n, 100n, 0n), proposalLog(2n, 100n, 0n)],
   }));
   await assert.rejects(api.list(), /conflicting duplicate proposal log identity/);
 });
@@ -183,9 +249,9 @@ test("cursor FIFO eviction permits long scans and preserves the active continuat
   const source = fixture({
     getBlockNumber: async () => 5_000n,
     getBlock: async (number) => ({ number, hash: number === 5_000n ? snapshotHash : hashAt(number), timestamp: 1_800_000_000n }),
-    getProposalCreatedLogs: async () => [],
+    getProposalLogs: async () => [],
   });
-  const api = createProposalEventReader(source, guard, codeHash, 0n, 1n);
+  const api = createProposalHistoryReader(source, guard, codeHash, 0n, 1n);
   let page = await api.list();
   const firstContinuation = page.nextCursor!;
   let lastContinuation = firstContinuation;
