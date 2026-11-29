@@ -1,4 +1,4 @@
-# Orriv frontend preview
+# Orriv
 
 Local development preview of the Orriv workspace. This revision does not connect a wallet, read Diana, sign approvals, broadcast transactions, or establish contract protection.
 
@@ -22,5 +22,15 @@ The workspace includes persistent responsive navigation, filtered-list return wi
 Reusable presentation components also cover connection and access states, workspace setup, nullable workspace records, loading and stale reads, exact approval review, pending or unknown submission, and receipt plus target-state verification. They accept caller-supplied evidence and actions. The demo uses shared workspace and form views while retaining its own state controllers. Missing data stays unverified; a confirmed receipt alone never displays verified execution.
 
 Live onboarding, target linking, provider signing, scoped execution, authenticated APIs, verified deployment commands and audit evidence require the real backend and Diana integration. Setup callbacks must provide an authorized workspace and reconcile ambiguous creation before retrying; durable duplicate prevention requires the backend's creation ledger. Live shell context and network labels must come from verified application state. Prepared components do not enable live routes or establish these integrations.
+
+## Diana contract proof
+
+The contracts in `contracts/` are an unaudited testnet draft. They provide a shared guard, a pause target and a registry target with typed operations. The guard validates distinct registered post-quantum approvals against Diana's precompiles; its governance controls target registration, policy and signer changes. The frontend preview is not connected to these contracts.
+
+On Diana testnet (EVM chain ID 9800), the guard at `0x6268EB922444274C3Ee73d7F475a328f52c35c0F` has registered the immutable pause target `0x973Db53F7A99C8FD3B19790dd37A814C48367ca9` and registry target `0x4E6813745cf00A054D4F4C40C252C0D9B1faB5B8`. A 1-of-2 approval paused the first target and a 2-of-2 approval unpaused it. A 2-of-2 approval enabled a registry entry; execution transaction `0x0c5bac47a671dc62daf30e21c741d35d3d72cb923f5c39ce95394a4e4d0172a0` succeeded and the entry was read back as enabled. These are testnet contract results, not proof that the live application is integrated.
+
+Run the contract checks with `forge test --root contracts -vv` and `forge fmt --root contracts --check`. Local tests mock the post-quantum precompiles; the live tests use Diana's registered keys and verifier. QoreX wallet integration and the required external audit reports are not yet verified.
+
+Only compatible targets with independently verified authority are appropriate. A target's `guard()` response and runtime code hash alone cannot prove that a proxy or another privileged path cannot bypass the guard. The included targets are immutable examples; the draft is not a mainnet deployment or a security certification.
 
 Font and icon licenses and attribution are in `public/licenses/`.
