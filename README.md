@@ -29,6 +29,8 @@ The contracts in `contracts/` are an unaudited testnet draft. They provide a sha
 
 The Unicode-name revision was exercised on Diana testnet (EVM chain ID 9800): a 1-of-2 approval paused its first target, and two independent approvals enabled an entry on its second target. Registry execution transaction `0xc17e05602825e74b190c0c0b6406933d4f7d3a9eb036570c6742c6bc3ca93de5` succeeded, and a separate backend read confirmed the entry was enabled. This evidence does not establish live application integration.
 
+Approvals bind the current registered key fingerprint, not a registry-provided key version. If a registry allowed a signer to rotate away from a key and later restore it, an earlier approval for that key could count again. Diana's retired-key rule rejected a tested return to a previously used key; Orriv depends on that chain rule and does not independently verify every registry recovery or migration path. When a key changes, cancel and recreate pending proposals as an operational precaution.
+
 Run the contract checks with `forge test --root contracts -vv` and `forge fmt --root contracts --check`. Local tests mock the post-quantum precompiles; the live tests use Diana's registered keys and verifier. QoreX wallet integration and the required external audit reports are not yet verified.
 
 The read-only gateway in `backend/chain/` can read this workspace, current signer eligibility, proposals and typed target state from Diana using a trusted guard code-hash pin. Its README contains setup and smoke-test instructions. It is not yet connected to the preview and does not submit transactions.

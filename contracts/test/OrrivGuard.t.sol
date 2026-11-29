@@ -352,6 +352,36 @@ contract OrrivGuardTest {
         require(guard.approvalFingerprint(id, B) == bytes32(0), "duplicate key created second approval");
     }
 
+    function testHypotheticalRegistryK1ToK2ToK1RotationResurrectsOldApproval() public {
+        _registerTargets();
+        bytes32 id = _propose(_pauseAction(true), uint64(block.timestamp + 100));
+        _mockVerify(A, id, bytes32(uint256(1)), true);
+        guard.approve(id, A, _signature(1));
+
+        bytes32 oldApproval = guard.approvalFingerprint(id, A);
+        require(oldApproval == keccak256(_publicKey(1)), "initial K1 approval not recorded");
+
+        // Hypothetical local registry behavior: its current-key response rotates K1 -> K2.
+        // This mocks only the guard's registry boundary and makes no claim about Diana behavior.
+        _mockSigner(A, bytes32(uint256(4)));
+        (bool memberOnK2, bool eligibleOnK2, bytes32 currentK2) = guard.signerEligibility(A);
+        require(memberOnK2 && eligibleOnK2 && currentK2 == keccak256(_publicKey(4)), "mock K2 not current");
+        require(guard.approvalFingerprint(id, A) == oldApproval, "rotation unexpectedly erased stored approval");
+        vm.expectRevert();
+        vm.prank(EXECUTOR);
+        guard.execute(id);
+
+        // Hypothetical restoration K2 -> K1: matching the stored fingerprint makes the old
+        // approval count again, so this one-approval pause proposal executes.
+        _mockSigner(A, bytes32(uint256(1)));
+        (bool memberOnRestoredK1, bool eligibleOnRestoredK1, bytes32 restoredK1) = guard.signerEligibility(A);
+        require(memberOnRestoredK1 && eligibleOnRestoredK1 && restoredK1 == oldApproval, "mock K1 was not restored");
+        vm.prank(EXECUTOR);
+        guard.execute(id);
+        require(pause.paused(), "restored K1 did not satisfy old approval");
+        require(guard.proposalStatus(id) == OrrivGuard.Status.Executed, "proposal did not execute after K1 restore");
+    }
+
     function testBooleanFlagsAreScopedToTheirTypedActions() public {
         _registerTargets();
         OrrivGuard.Action memory noncanonicalPause = _pauseAction(true);
