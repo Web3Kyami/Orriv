@@ -31,6 +31,8 @@ On Diana testnet (EVM chain ID 9800), the guard at `0x6268EB922444274C3Ee73d7F47
 
 Run the contract checks with `forge test --root contracts -vv` and `forge fmt --root contracts --check`. Local tests mock the post-quantum precompiles; the live tests use Diana's registered keys and verifier. QoreX wallet integration and the required external audit reports are not yet verified.
 
+The read-only gateway in `backend/chain/` can read this workspace, current signer eligibility, proposals and typed target state from Diana using a trusted guard code-hash pin. Its README contains setup and smoke-test instructions. It is not yet connected to the preview and does not submit transactions.
+
 Only compatible targets with independently verified authority are appropriate. A target's `guard()` response and runtime code hash alone cannot prove that a proxy or another privileged path cannot bypass the guard. The included targets are immutable examples; the draft is not a mainnet deployment or a security certification.
 
 Font and icon licenses and attribution are in `public/licenses/`.

@@ -1,0 +1,13 @@
+{
+  "name": "@orriv/diana-chain-gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --test src/*.test.ts",
+    "typecheck": "../../node_modules/.bin/tsc --project tsconfig.json",
+    "smoke": "node --experimental-strip-types src/smoke.ts"
+  },
+  "dependencies": {
+    "viem": "2.58.8"
+  }
+}
