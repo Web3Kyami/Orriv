@@ -27,7 +27,7 @@ Live onboarding, target linking, provider signing, scoped execution, authenticat
 
 The contracts in `contracts/` are an unaudited testnet draft. They provide a shared guard, a pause target and a registry target with typed operations. The guard validates distinct registered post-quantum approvals against Diana's precompiles; its governance controls target registration, policy and signer changes. The frontend preview is not connected to these contracts.
 
-An earlier ASCII-name revision was exercised on Diana testnet (EVM chain ID 9800): a 1-of-2 approval paused its first target, a 2-of-2 approval unpaused it, and another 2-of-2 approval enabled a registry entry. Registry execution transaction `0x0c5bac47a671dc62daf30e21c741d35d3d72cb923f5c39ce95394a4e4d0172a0` succeeded and the entry was read back as enabled. The current Unicode-name revision is being verified separately on Diana; earlier transactions prove only their own deployed revision. Neither result proves that the live application is integrated.
+The Unicode-name revision was exercised on Diana testnet (EVM chain ID 9800): a 1-of-2 approval paused its first target, and two independent approvals enabled an entry on its second target. Registry execution transaction `0xc17e05602825e74b190c0c0b6406933d4f7d3a9eb036570c6742c6bc3ca93de5` succeeded, and a separate backend read confirmed the entry was enabled. This evidence does not establish live application integration.
 
 Run the contract checks with `forge test --root contracts -vv` and `forge fmt --root contracts --check`. Local tests mock the post-quantum precompiles; the live tests use Diana's registered keys and verifier. QoreX wallet integration and the required external audit reports are not yet verified.
 
