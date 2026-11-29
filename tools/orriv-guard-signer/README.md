@@ -36,7 +36,7 @@ Default artifact paths are `../../contracts/out/OrrivGuard.sol/OrrivGuard.json`,
 
 ## Scope and verification limits
 
-This is a local signer spike for Diana, not a wallet integration, transaction broadcaster, general-purpose signer, or complete Orriv application flow. It has not been used for live signing or broadcasting through this tool. Automated tests use synthetic approvals and dummy key material, and mock registry/verifier behavior where required. They do not prove production-provider behavior, deployed-artifact provenance, or a complete live application flow.
+This is a local signer for Diana, not a wallet integration, transaction broadcaster, general-purpose signer, or complete Orriv application flow. The committed tool was exercised against a live testnet proposal: its signature was verified by Diana and recorded in approval transaction `0xd0c8c7642d4b4f9ce8c491c378926e4f1030bc16b6b4ebea6073ca3b64a4212e`; the proposer then withdrew the proposal. A separate executor submitted the transactions. Automated tests use synthetic approvals and dummy key material, and mock registry/verifier behavior where required. They do not prove production-provider behavior, deployed-artifact provenance, or a complete live application flow.
 
 Run tests and static checks from this directory:
 
