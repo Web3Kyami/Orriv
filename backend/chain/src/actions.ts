@@ -246,4 +246,3 @@ export function prepareWithdrawRequest(guard: string, proposalId: string): Unsig
   const id = checkedBytes32(proposalId, "proposal id");
   return request(guard, encodeFunctionData({ abi: guardActionAbi, functionName: "withdraw", args: [id] }));
 }
-

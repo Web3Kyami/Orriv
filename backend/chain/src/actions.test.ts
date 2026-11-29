@@ -140,4 +140,3 @@ test("approval request requires exact ML-DSA-87 signature length and valid ident
   assert.throws(() => prepareExecuteRequest(guard, zero32), /must not be zero/);
   assert.throws(() => prepareWithdrawRequest(zero, proposalId), /guard must not be zero/);
 });
-
