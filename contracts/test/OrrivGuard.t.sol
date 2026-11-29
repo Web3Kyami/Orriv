@@ -581,6 +581,76 @@ contract OrrivGuardTest {
         require(guard.proposalStatus(victim) == OrrivGuard.Status.Cancelled, "governance cancellation not persisted");
     }
 
+    function testCancelAndExecuteRaceBothOrdersPreserveTerminalOutcome() public {
+        _registerTargets();
+
+        // If governance cancellation wins first, the victim action cannot subsequently execute.
+        bytes32 cancelledVictim = _propose(_pauseAction(true), uint64(block.timestamp + 100));
+        OrrivGuard.Action memory cancel;
+        cancel.kind = OrrivGuard.Kind.Cancel;
+        cancel.cancelProposal = cancelledVictim;
+        bytes32 cancelBeforeExecution = _propose(cancel, uint64(block.timestamp + 100));
+        _approvePair(cancelBeforeExecution);
+        _approvePair(cancelledVictim);
+        vm.prank(EXECUTOR);
+        guard.execute(cancelBeforeExecution);
+        require(guard.proposalStatus(cancelledVictim) == OrrivGuard.Status.Cancelled, "cancel did not win race");
+        vm.expectRevert();
+        vm.prank(EXECUTOR);
+        guard.execute(cancelledVictim);
+        require(guard.proposalStatus(cancelledVictim) == OrrivGuard.Status.Cancelled, "cancelled victim status changed");
+        require(!pause.paused(), "cancelled victim action mutated target");
+
+        // If the victim executes first, a previously approved cancel proposal cannot overwrite it.
+        bytes32 executedVictim = _propose(_pauseAction(true), uint64(block.timestamp + 100));
+        cancel.cancelProposal = executedVictim;
+        bytes32 cancelAfterExecution = _propose(cancel, uint64(block.timestamp + 100));
+        _approvePair(executedVictim);
+        _approvePair(cancelAfterExecution);
+        vm.prank(EXECUTOR);
+        guard.execute(executedVictim);
+        require(pause.paused(), "victim execution did not apply before cancellation race");
+        require(guard.proposalStatus(executedVictim) == OrrivGuard.Status.Executed, "victim not executed");
+        vm.expectRevert();
+        vm.prank(EXECUTOR);
+        guard.execute(cancelAfterExecution);
+        require(guard.proposalStatus(executedVictim) == OrrivGuard.Status.Executed, "cancel rewrote executed victim");
+        require(
+            guard.proposalStatus(cancelAfterExecution) == OrrivGuard.Status.Pending, "failed cancel was terminalized"
+        );
+    }
+
+    function testGovernanceCanRemoveSignerAndRejectsRemovalThatBreaksQuorum() public {
+        _mockSigner(C, bytes32(uint256(3)));
+        address[] memory threeSigners = new address[](3);
+        threeSigners[0] = A;
+        threeSigners[1] = B;
+        threeSigners[2] = C;
+        guard = new OrrivGuard("Orriv test", EXECUTOR, threeSigners, 1, 2, 2, 2);
+
+        OrrivGuard.Action memory remove;
+        remove.kind = OrrivGuard.Kind.RemoveSigner;
+        remove.signer = C;
+        bytes32 removalId = _propose(remove, uint64(block.timestamp + 100));
+        _approvePair(removalId);
+        vm.prank(EXECUTOR);
+        guard.execute(removalId);
+        require(guard.signerCount() == 2 && !guard.isSigner(C), "governance removal did not update signer set");
+        require(guard.policyEpoch() == 1, "signer removal did not advance policy epoch");
+        require(
+            guard.pauseThreshold() <= guard.signerCount() && guard.unpauseThreshold() <= guard.signerCount()
+                && guard.registryThreshold() <= guard.signerCount()
+                && guard.governanceThreshold() <= guard.signerCount(),
+            "removal left an unreachable threshold"
+        );
+
+        guard = new OrrivGuard("Orriv test", EXECUTOR, threeSigners, 2, 3, 2, 3);
+        remove.signer = C;
+        vm.expectRevert();
+        _propose(remove, uint64(block.timestamp + 100));
+        require(guard.signerCount() == 3 && guard.isSigner(C), "rejected removal mutated signer set");
+    }
+
     function _registerTargets() private {
         _governance(_registration(address(pause), OrrivGuard.Kind.RegisterPauseTarget));
         _governance(_registration(address(registry), OrrivGuard.Kind.RegisterRegistryTarget));
