@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { encodeAbiParameters, encodeEventTopics, getAddress, keccak256, parseAbi, parseAbiParameters, type Hex } from "viem";
-import { createProposalEventReader, type ProposalEventReader, type ProposalLog } from "./proposal-events.ts";
+import { createDianaHttpProposalEventReader, createProposalEventReader, type ProposalEventReader, type ProposalLog } from "./proposal-events.ts";
 
 const guard = "0x6268EB922444274C3Ee73d7F475a328f52c35c0F" as const;
 const proposer = getAddress("0x00000000000000000000000000000000000000a1");
@@ -45,6 +45,15 @@ function fixture(overrides: Partial<ProposalEventReader> = {}): ProposalEventRea
 function reader(source: ProposalEventReader, pageBlocks = 2n) {
   return createProposalEventReader(source, guard, codeHash, deploymentBlock, pageBlocks);
 }
+
+test("proposal HTTP reader rejects credentials, ambiguous schemes, and nonlocal cleartext", () => {
+  assert.throws(() => createDianaHttpProposalEventReader(guard, "https://user:pass@evm-testnet.qore.host"), /credentials/);
+  assert.throws(() => createDianaHttpProposalEventReader(guard, "ftp://localhost:8545"), /unambiguous HTTP\(S\)|HTTPS/);
+  assert.throws(() => createDianaHttpProposalEventReader(guard, "http://localhost.evil.test:8545"), /HTTPS/);
+  assert.throws(() => createDianaHttpProposalEventReader(guard, "http:\\\\localhost:8545"), /unambiguous HTTP\(S\)/);
+  assert.doesNotThrow(() => createDianaHttpProposalEventReader(guard, "https://evm-testnet.qore.host"));
+  assert.doesNotThrow(() => createDianaHttpProposalEventReader(guard, "http://localhost:8545"));
+});
 
 test("first page is block-bounded, ordered, pinned, and exposes continuation when incomplete", async () => {
   const queried: Array<[bigint, bigint]> = [];

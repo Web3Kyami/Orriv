@@ -14,6 +14,16 @@ Guard runtime hash is required and must come from a trusted deployment record or
 
 `src/proposal-events.ts` discovers `ProposalCreated` events for a trusted guard. `createProposalEventReader(reader, guard, trustedRuntimeHash, deploymentBlock, pageBlocks)` requires the configured chain, guard runtime pin and deployment block. `list(cursor?)` returns a page with its canonical block snapshot, inclusive scan range, decoded creation events and either a deterministic continuation cursor or `complete: true`. Ranges are inclusive and at most 5,000 blocks. Empty pages that do not reach the pinned snapshot remain incomplete. Continuations keep the original snapshot and fail on a snapshot or event-block reorg; each event block hash is checked against canonical block data. Cursors are validated against state issued by the same reader instance, so keep that instance alive for the duration of pagination. The reader keeps a 4,096-cursor FIFO cache: long scans continue as newer cursors evict old ones, while a retry using an evicted cursor fails explicitly and must restart at deployment. Conflicting duplicates for the same block hash and log index fail closed. Do not combine this event page with `getProposal()` as though they were one atomic read: that method takes its own snapshot. Re-read each proposal by ID and reconcile the returned status at its own block before presenting a current queue state. This reader reports proposal creation only and invents no status.
 
+`src/execution.ts` reconciles an execution transaction without signing or broadcasting. It checks the transaction body against the guard, caller executor, chain ID, zero value and exact `execute(operationId)` calldata; then verifies the canonical receipt, matching executed proposal/action and typed postcondition readback. `confirmed` means the receipt and evidence blocks were canonical at reconciliation time. It does not mean economic finality or a required confirmation depth; a later reorg remains possible. Missing reads produce `readback_unavailable`, failed transactions produce `reverted`, and hash presence alone never produces success.
+
+`src/execution-rpc.ts` supplies the read-only viem adapter. Only viem's transaction-not-found and receipt-not-found errors become `null`; other RPC failures propagate. All three HTTP readers require HTTPS except for exact `http://localhost` or `http://127.0.0.1` endpoints, reject URL credentials and ambiguous schemes, and never print the URL. Run its fixed historical testnet reconciliation smoke (no writes, no private keys) with:
+
+```sh
+node --experimental-strip-types src/execution-smoke.ts
+```
+
+Optionally set `ORRIV_DIANA_RPC_URL` to another HTTPS Diana endpoint. The sample uses public deployment pins and an earlier registry execution receipt.
+
 The package does not include wallet integration, approval submission, or a complete B04/B05 application flow. Chain reads use public data only.
 
 ## Checks

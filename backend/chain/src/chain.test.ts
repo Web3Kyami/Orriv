@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { encodeAbiParameters, getAddress, keccak256, parseAbiParameters } from "viem";
-import { createDianaGateway, findTargetRegistrationHash, forwardRegistrationLogRanges, type ChainReader } from "./index.ts";
+import { createDianaGateway, createDianaHttpReader, findTargetRegistrationHash, forwardRegistrationLogRanges, type ChainReader } from "./index.ts";
 
 const guard = "0x6268EB922444274C3Ee73d7F475a328f52c35c0F" as const;
 const pause = "0x973Db53F7A99C8FD3B19790dd37A814C48367ca9" as const;
@@ -81,6 +81,15 @@ test("workspace reads authoritative Diana policy, eligible keys, target wiring, 
 test("gateway rejects wrong chain instead of returning a partial workspace", async () => {
   const gateway = createDianaGateway(fixture({ getChainId: async () => 1 }), guard, codeHash);
   await assert.rejects(gateway.getWorkspace(), /Diana EVM chain 9800/);
+});
+
+test("Diana HTTP reader rejects credentials, ambiguous schemes, and nonlocal cleartext", () => {
+  assert.throws(() => createDianaHttpReader(guard, 1n, "https://user:pass@evm-testnet.qore.host"), /credentials/);
+  assert.throws(() => createDianaHttpReader(guard, 1n, "ftp://localhost:8545"), /unambiguous HTTP\(S\)|HTTPS/);
+  assert.throws(() => createDianaHttpReader(guard, 1n, "http://localhost.evil.test:8545"), /HTTPS/);
+  assert.throws(() => createDianaHttpReader(guard, 1n, "http:\\\\localhost:8545"), /unambiguous HTTP\(S\)/);
+  assert.doesNotThrow(() => createDianaHttpReader(guard, 1n, "https://evm-testnet.qore.host"));
+  assert.doesNotThrow(() => createDianaHttpReader(guard, 1n, "http://127.0.0.1:8545"));
 });
 
 test("gateway rejects an untrusted guard runtime hash", async () => {

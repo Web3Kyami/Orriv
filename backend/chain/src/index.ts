@@ -597,9 +597,12 @@ export function createDianaHttpReader(
   const guardAddressForReader = addressInput(guardText);
   let client;
   try {
+    if (!/^https?:\/\//i.test(rpcUrl) || /[\\\s]/.test(rpcUrl)) fail("INVALID_INPUT", "RPC URL must use an unambiguous HTTP(S) URL");
     const parsed = new URL(rpcUrl);
-    if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
-      fail("INVALID_INPUT", "RPC URL must use HTTPS unless it is a local development endpoint");
+    if (parsed.username || parsed.password) fail("INVALID_INPUT", "RPC URL must not contain credentials");
+    const localHttp = parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+    if (parsed.protocol !== "https:" && !localHttp) {
+      fail("INVALID_INPUT", "RPC URL must use HTTPS except for exact localhost or 127.0.0.1 HTTP endpoints");
     }
     client = createPublicClient({ chain: dianaChain, transport: http(rpcUrl, { timeout: 12_000 }) });
   } catch (error) {
