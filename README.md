@@ -68,7 +68,7 @@ The current deployment has two signers and a 2-of-2 governance threshold. Losing
 
 Approvals bind the current registered key fingerprint, not a registry-provided key version. If a registry allowed a signer to rotate away from a key and later restore it, an earlier approval for that key could count again. Diana's retired-key rule rejected a tested return to a previously used key; Orriv depends on that chain rule and does not independently verify every registry recovery or migration path. When a key changes, cancel and recreate pending proposals as an operational precaution.
 
-Run the contract checks with `forge test --root contracts -vv` and `forge fmt --root contracts --check`. Local tests mock the post-quantum precompiles; the live tests use Diana's registered keys and verifier. QoreX wallet signing remains unverified. One QCAI report and its findings were reviewed; the second same-settings final report is still outstanding.
+Run the contract checks with `forge test --root contracts -vv` and `forge fmt --root contracts --check`. Local tests mock the post-quantum precompiles; the live tests use Diana's registered keys and verifier. QoreX wallet signing remains unverified. Two same-settings QCAI reports and their findings are documented in [docs/AUDIT.md](docs/AUDIT.md); they are automated reports, not a formal audit.
 
 The gateway in `backend/chain/` reads this workspace, signer eligibility, proposals and typed target state using trusted code-hash pins. The experimental local integration prepares scoped unsigned transactions for the wallet; it does not hold signing keys or broadcast on the user’s behalf. Its README contains gateway setup and smoke-test instructions.
 
@@ -76,4 +76,4 @@ Only compatible targets with independently verified authority are appropriate. A
 
 Font and icon licenses and attribution are in `public/licenses/`.
 
-Audit findings and the outstanding second report are described in [docs/AUDIT.md](docs/AUDIT.md).
+Both QCAI reports and their finding dispositions are linked from [docs/AUDIT.md](docs/AUDIT.md).

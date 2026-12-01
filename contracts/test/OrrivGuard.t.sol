@@ -733,6 +733,16 @@ contract OrrivGuardTest {
         );
     }
 
+    function testConstructorRejectsMoreThanSixteenSigners() public {
+        address[] memory tooMany = new address[](17);
+        for (uint256 i; i < tooMany.length; ++i) {
+            tooMany[i] = address(uint160(1000 + i));
+            _mockSigner(tooMany[i], bytes32(i + 10));
+        }
+        vm.expectRevert();
+        new OrrivGuard("Orriv test", EXECUTOR, tooMany, 1, 2, 2, 2);
+    }
+
     function testTwoOfTwoGovernanceCannotReplaceSignerWithUnusableKey() public {
         _mockSigner(C, bytes32(uint256(3)));
         OrrivGuard.Action memory replacement = _replaceSignerAction(B, C, keccak256(_publicKey(3)));
