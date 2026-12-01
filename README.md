@@ -1,6 +1,6 @@
 # Orriv
 
-Orriv is a Diana testnet workspace for compatible contracts protected by independent post-quantum approvals. An integrated application has completed a real proposal, two independent PQ approvals and execution on Diana using a restricted local test-account wallet adapter. The Vercel preview has also verified signed sessions, workspace reads, typed proposal preparation, and reconciliation of that execution. QoreX signing and a complete transaction flow on the public deployment have not yet been verified.
+Orriv is a Diana testnet workspace for compatible contracts protected by independent post-quantum approvals. An integrated application has completed a real proposal, two independent PQ approvals and execution on Diana using a restricted local test-account wallet adapter. The public Vercel deployment has verified signed sessions, workspace reads and typed proposal preparation; its preview also reconciled that execution. QoreX signing and a complete new transaction flow on the public deployment have not yet been verified.
 
 The isolated simulation is available at [orriv.vercel.app/demo](https://orriv.vercel.app/demo). It does not connect to Diana or a wallet. Live workspace availability depends on the explicit deployment configuration described below.
 
@@ -60,7 +60,7 @@ The native testnet addresses corresponding to the accounts used in this proof ar
 - Signer B: `qor1290kqy807627yyttexgeyhe780h4dv2puwapxp`
 - Executor: `qor134y6ztrqmk2skzpmmu0apv2v5hnnqj6vsq0sqe`
 
-This test used a restricted local wallet adapter backed by project test accounts, with PQ approvals reviewed and signed independently. It does not establish QoreX signing or a publicly deployed application. The local session signature identifies the user and is not a PQ approval.
+This test used a restricted local wallet adapter backed by project test accounts, with PQ approvals reviewed and signed independently. It does not establish QoreX signing or a complete transaction executed from the public deployment. The session signature identifies the user and is not a PQ approval.
 
 ## Diana contract proof
 
