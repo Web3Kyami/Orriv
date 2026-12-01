@@ -145,7 +145,8 @@ export interface ProposalHistoryEventPage extends Omit<ProposalEventPage, "event
 }
 
 interface Cursor {
-  version: 1;
+  version: 2;
+  direction: "newest-first";
   guard: string;
   guardCodeHash: string;
   deploymentBlock: string;
@@ -171,15 +172,15 @@ function checkedCodeHash(value: string): Hex {
 }
 
 function encodeCursor(value: Cursor): string {
-  return `orriv-proposal-v1.${Buffer.from(JSON.stringify(value), "utf8").toString("base64url")}`;
+  return `orriv-proposal-v2.${Buffer.from(JSON.stringify(value), "utf8").toString("base64url")}`;
 }
 
 function decodeCursor(value: string): Cursor {
   try {
-    if (value.length > 2_048 || !value.startsWith("orriv-proposal-v1.")) throw new Error();
-    const decoded = Buffer.from(value.slice("orriv-proposal-v1.".length), "base64url").toString("utf8");
+    if (value.length > 2_048 || !value.startsWith("orriv-proposal-v2.")) throw new Error();
+    const decoded = Buffer.from(value.slice("orriv-proposal-v2.".length), "base64url").toString("utf8");
     const cursor = JSON.parse(decoded) as Partial<Cursor>;
-    if (cursor.version !== 1 || typeof cursor.guard !== "string" || typeof cursor.guardCodeHash !== "string"
+    if (cursor.version !== 2 || cursor.direction !== "newest-first" || typeof cursor.guard !== "string" || typeof cursor.guardCodeHash !== "string"
       || typeof cursor.deploymentBlock !== "string" || typeof cursor.pageBlocks !== "string"
       || typeof cursor.snapshotNumber !== "string" || typeof cursor.snapshotHash !== "string"
       || typeof cursor.snapshotTimestamp !== "string" || typeof cursor.nextBlock !== "string") throw new Error();
@@ -281,7 +282,7 @@ export function createProposalHistoryReader(
 
   async function list(cursorText?: string): Promise<ProposalHistoryEventPage> {
     let snapshot: BlockSnapshot;
-    let nextBlock = guardDeploymentBlock;
+    let nextBlock = 0n;
     if (cursorText !== undefined) {
       const cursor = decodeCursor(cursorText);
       if (!await cursorStoreCall(() => cursorStore.has(cursorText))) fail("INVALID_INPUT", "proposal event cursor is unknown or expired; restart pagination from the deployment block");
@@ -296,12 +297,15 @@ export function createProposalHistoryReader(
         timestamp: BigInt(cursor.snapshotTimestamp),
       };
       nextBlock = BigInt(cursor.nextBlock);
-      if (nextBlock < guardDeploymentBlock || nextBlock > snapshot.number + 1n) fail("INVALID_INPUT", "proposal event cursor block is invalid");
+      // The only valid exhausted cursor is deploymentBlock - 1. Values below
+      // that would otherwise be accepted and silently treated as a full scan.
+      if (nextBlock < guardDeploymentBlock - 1n || nextBlock > snapshot.number) fail("INVALID_INPUT", "proposal event cursor block is invalid");
     } else {
       try {
         const number = await reader.getBlockNumber();
         snapshot = await reader.getBlock(number);
         if (snapshot.number !== number || !/^0x[0-9a-fA-F]{64}$/.test(snapshot.hash)) fail("MALFORMED_CHAIN_DATA", "malformed proposal event snapshot");
+        nextBlock = number;
       } catch (error) {
         if (error instanceof ChainReadError) throw error;
         fail("CHAIN_UNAVAILABLE", "Diana proposal event snapshot unavailable");
@@ -310,13 +314,13 @@ export function createProposalHistoryReader(
     if (snapshot.number < guardDeploymentBlock) fail("MALFORMED_CHAIN_DATA", "snapshot predates the configured guard deployment block");
     await assertNetworkAndPin(snapshot);
     await assertCanonical(snapshot);
-    if (nextBlock > snapshot.number) {
+    if (nextBlock < guardDeploymentBlock) {
       return {
         chainId: DIANA_CHAIN_ID,
         guard,
         guardRuntimeCodeHash: trustedCodeHash,
         snapshot,
-        scannedFromBlock: nextBlock,
+        scannedFromBlock: guardDeploymentBlock,
         scannedToBlock: snapshot.number,
         events: [],
         complete: true,
@@ -324,8 +328,8 @@ export function createProposalHistoryReader(
       };
     }
 
-    const fromBlock = nextBlock;
-    const toBlock = nextBlock + pageBlocks - 1n < snapshot.number ? nextBlock + pageBlocks - 1n : snapshot.number;
+    const toBlock = nextBlock;
+    const fromBlock = toBlock - pageBlocks + 1n > guardDeploymentBlock ? toBlock - pageBlocks + 1n : guardDeploymentBlock;
     let logs: readonly ProposalLog[];
     try {
       logs = await reader.getProposalLogs(guard, fromBlock, toBlock);
@@ -346,17 +350,18 @@ export function createProposalHistoryReader(
       }
       deduplicated.set(identity, event);
     }
-    const events = [...deduplicated.values()].sort((a, b) => a.blockNumber < b.blockNumber ? -1
-      : a.blockNumber > b.blockNumber ? 1
-        : a.transactionIndex < b.transactionIndex ? -1
-          : a.transactionIndex > b.transactionIndex ? 1
-            : a.logIndex < b.logIndex ? -1 : a.logIndex > b.logIndex ? 1 : 0);
+    const events = [...deduplicated.values()].sort((a, b) => a.blockNumber > b.blockNumber ? -1
+      : a.blockNumber < b.blockNumber ? 1
+        : a.transactionIndex > b.transactionIndex ? -1
+          : a.transactionIndex < b.transactionIndex ? 1
+            : a.logIndex > b.logIndex ? -1 : a.logIndex < b.logIndex ? 1 : 0);
     const eventBlocks = [...new Set(events.map((event) => event.blockNumber))];
     for (const eventBlock of eventBlocks) {
       try {
         const canonical = await reader.getBlock(eventBlock);
         const sameBlockEvents = events.filter((event) => event.blockNumber === eventBlock);
-        if (canonical.number !== eventBlock || !canonical.hash || sameBlockEvents.some((event) => canonical.hash.toLowerCase() !== event.blockHash.toLowerCase())) {
+        if (canonical.number !== eventBlock || !/^0x[0-9a-fA-F]{64}$/.test(canonical.hash)
+          || sameBlockEvents.some((event) => canonical.hash.toLowerCase() !== event.blockHash.toLowerCase())) {
           fail("CHAIN_UNAVAILABLE", "proposal event block hash is not canonical; restart pagination");
         }
       } catch (error) {
@@ -365,12 +370,13 @@ export function createProposalHistoryReader(
       }
     }
     await assertCanonical(snapshot);
-    const following = toBlock + 1n;
-    const complete = following > snapshot.number;
+    const following = fromBlock - 1n;
+    const complete = fromBlock === guardDeploymentBlock;
     const expiresAtMs = Date.now() + PROPOSAL_CURSOR_TTL_MS;
     if (cursorText) await cursorStoreCall(() => cursorStore.remember(cursorText, expiresAtMs, MAX_ISSUED_CURSORS));
     const nextCursor = complete ? null : encodeCursor({
-      version: 1,
+      version: 2,
+      direction: "newest-first",
       guard: guard.toLowerCase(),
       guardCodeHash: trustedCodeHash.toLowerCase(),
       deploymentBlock: guardDeploymentBlock.toString(),

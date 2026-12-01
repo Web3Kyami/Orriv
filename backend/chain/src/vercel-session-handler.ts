@@ -107,7 +107,7 @@ export function createVercelDianaSessionHandler(options: VercelSessionHandlerOpt
   const eventReader = options.dependencies.proposalHistoryReaderFactory?.(liveConfig)
     ?? createDianaHttpProposalEventReader(liveConfig.guardAddress, liveConfig.rpcUrl);
   const historyReader = createProposalHistoryReader(eventReader, liveConfig.guardAddress,
-    liveConfig.expectedGuardRuntimeCodeHash, liveConfig.guardDeploymentBlock, 1_000n,
+    liveConfig.expectedGuardRuntimeCodeHash, liveConfig.guardDeploymentBlock, 5_000n,
     { cursorStore: options.dependencies.cursorStore });
   const readLiveHistory = createLiveHistory({ list: cursor => historyReader.list(cursor), getProposal: id => gateway.getProposal(id) });
   const approvalReader = createDianaHttpApprovalContextReader(liveConfig.guardAddress, liveConfig.guardDeploymentBlock, liveConfig.rpcUrl);

@@ -42,6 +42,9 @@ export function LiveOperations({ workspaceId, guardHash, executor }: { workspace
     try {
       const response = await protectedFetch("/workspace/history", { method:"POST", credentials:"same-origin", cache:"no-store", headers:{"content-type":"application/json"}, body:JSON.stringify(cursor ? { cursor } : {}), signal:activeController.signal });
       if (response.status === 401) return;
+      if (response.status === 400 && cursor && token === generation.current) {
+        setProposals([]); setEvents([]); setCursor(undefined); setComplete(false);
+      }
       if (!response.ok) throw new Error("History unavailable");
       const page = parseHistoryPage(await response.json(), workspaceId);
       if (token !== generation.current) return;

@@ -80,22 +80,35 @@ test("first page is block-bounded, ordered across guard event types, pinned, and
   const api = reader(fixture({
     getProposalLogs: async (_address, from, to) => {
       queried.push([from, to]);
-      return [guardEventLog("ProposalCancelled", from, 2n), proposalLog(2n, from, 1n), proposalLog(1n, from, 0n), guardEventLog("ApprovalRecorded", from, 3n), guardEventLog("ProposalExecuted", from + 1n, 0n)];
+      return [guardEventLog("ProposalCancelled", from, 2n), proposalLog(2n, from, 1n), proposalLog(1n, from, 0n), guardEventLog("ApprovalRecorded", from, 3n), guardEventLog("ProposalExecuted", from, 4n)];
     },
   }));
   const page = await api.list();
-  assert.deepEqual(queried, [[100n, 101n]]);
-  assert.equal(page.scannedFromBlock, 100n);
-  assert.equal(page.scannedToBlock, 101n);
+  assert.deepEqual(queried, [[103n, 104n]]);
+  assert.equal(page.scannedFromBlock, 103n);
+  assert.equal(page.scannedToBlock, 104n);
   assert.equal(page.complete, false);
   assert.ok(page.nextCursor);
   assert.equal(page.snapshot.hash, snapshotHash);
-  assert.deepEqual(page.events.map((event) => event.eventName), ["ProposalCreated", "ProposalCreated", "ProposalCancelled", "ApprovalRecorded", "ProposalExecuted"]);
+  assert.deepEqual(page.events.map((event) => event.eventName), ["ProposalExecuted", "ApprovalRecorded", "ProposalCancelled", "ProposalCreated", "ProposalCreated"]);
   assert.equal(page.events[2]?.eventName === "ProposalCancelled" ? page.events[2].by : null, proposer);
 });
 
+test("newest-first ordering is consistent across blocks, logs, and continuation pages", async () => {
+  const events = [
+    proposalLog(1n, 101n, 0n), proposalLog(2n, 102n, 0n),
+    proposalLog(3n, 103n, 0n), proposalLog(4n, 104n, 0n), proposalLog(5n, 104n, 1n),
+  ].map((log) => log.blockNumber === 104n ? { ...log, blockHash: snapshotHash } : log);
+  const api = reader(fixture({ getProposalLogs: async (_address, from, to) => events.filter((event) => event.blockNumber! >= from && event.blockNumber! <= to) }));
+
+  const newest = await api.list();
+  assert.deepEqual(newest.events.map((event) => [event.blockNumber, event.logIndex]), [[104n, 1n], [104n, 0n], [103n, 0n]]);
+  const older = await api.list(newest.nextCursor!);
+  assert.deepEqual(older.events.map((event) => [event.blockNumber, event.logIndex]), [[102n, 0n], [101n, 0n]]);
+});
+
 test("same identity duplicate must agree on event type and decoded payload", async () => {
-  const api = reader(fixture({ getProposalLogs: async () => [guardEventLog("ProposalCancelled", 100n, 0n), guardEventLog("ProposalExecuted", 100n, 0n)] }));
+  const api = reader(fixture({ getProposalLogs: async () => [guardEventLog("ProposalCancelled", 103n, 0n), guardEventLog("ProposalExecuted", 103n, 0n)] }));
   await assert.rejects(api.list(), /conflicting duplicate proposal log identity/);
 });
 
@@ -156,7 +169,7 @@ test("empty bounded page remains incomplete and continuation keeps original snap
   const second = await api.list(first.nextCursor);
   assert.equal(second.snapshot.number, 999n);
   assert.equal(second.snapshot.hash, snapshotHash);
-  assert.equal(requestedTo, 103n);
+  assert.equal(requestedTo, 997n);
   assert.equal(second.complete, false);
   assert.equal(tipReads, 1, "continuation must not silently move to a newer tip");
 });
@@ -200,7 +213,7 @@ test("reader rejects noncanonical log block hashes even when snapshot remains ca
 test("continuation rejects a cursor whose timestamp no longer matches its pinned block", async () => {
   const api = reader(fixture());
   const first = await api.list();
-  const prefix = "orriv-proposal-v1.";
+  const prefix = "orriv-proposal-v2.";
   const cursor = JSON.parse(Buffer.from(first.nextCursor!.slice(prefix.length), "base64url").toString("utf8"));
   cursor.snapshotTimestamp = "1700000000";
   const forged = prefix + Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
@@ -220,7 +233,7 @@ test("continuation fails when the pinned block timestamp changes", async () => {
 test("continuation rejects tampered next-block cursor values", async () => {
   const api = reader(fixture());
   const first = await api.list();
-  const prefix = "orriv-proposal-v1.";
+  const prefix = "orriv-proposal-v2.";
   const cursor = JSON.parse(Buffer.from(first.nextCursor!.slice(prefix.length), "base64url").toString("utf8"));
   cursor.nextBlock = "104";
   const forged = prefix + Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
@@ -230,8 +243,8 @@ test("continuation rejects tampered next-block cursor values", async () => {
 test("every event at a height must carry that height's canonical hash", async () => {
   const api = reader(fixture({
     getProposalLogs: async () => {
-      const good = proposalLog(1n, 100n, 0n);
-      const bad = { ...proposalLog(2n, 100n, 1n), blockHash: ("0x" + "f".repeat(64)) as Hex };
+      const good = proposalLog(1n, 103n, 0n);
+      const bad = { ...proposalLog(2n, 103n, 1n), blockHash: ("0x" + "f".repeat(64)) as Hex };
       return [good, bad];
     },
   }));
@@ -240,7 +253,7 @@ test("every event at a height must carry that height's canonical hash", async ()
 
 test("same physical log identity with conflicting transaction or payload is malformed", async () => {
   const api = reader(fixture({
-    getProposalLogs: async () => [proposalLog(1n, 100n, 0n), proposalLog(2n, 100n, 0n)],
+    getProposalLogs: async () => [proposalLog(1n, 103n, 0n), proposalLog(2n, 103n, 0n)],
   }));
   await assert.rejects(api.list(), /conflicting duplicate proposal log identity/);
 });
@@ -261,7 +274,7 @@ test("cursor FIFO eviction permits long scans and preserves the active continuat
   }
   await assert.rejects(api.list(firstContinuation), /cursor is unknown or expired/);
   const next = await api.list(lastContinuation);
-  assert.equal(next.scannedFromBlock, 4_097n);
+  assert.equal(next.scannedFromBlock, 903n);
   assert.equal(next.complete, false);
 });
 
@@ -286,9 +299,9 @@ test("shared cursor storage lets independent reader instances continue the pinne
   const secondReader = createProposalHistoryReader(source, guard, codeHash, deploymentBlock, 2n, { cursorStore: sharedStore });
   const first = await firstReader.list();
   const second = await secondReader.list(first.nextCursor!);
-  assert.deepEqual(ranges, [[100n, 101n], [102n, 103n]]);
+  assert.deepEqual(ranges, [[103n, 104n], [101n, 102n]]);
   assert.equal(second.snapshot.number, 104n);
-  assert.equal(second.scannedFromBlock, 102n);
+  assert.equal(second.scannedFromBlock, 101n);
   assert.ok(second.nextCursor);
 });
 
