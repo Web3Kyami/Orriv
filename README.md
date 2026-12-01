@@ -1,8 +1,8 @@
 # Orriv
 
-Orriv is a Diana testnet workspace for compatible contracts protected by independent post-quantum approvals. The isolated demo is available locally. An experimental local-only integration has completed a real proposal, two independent PQ approvals and execution on Diana using a restricted local test-account wallet adapter. QoreX signing and a public live deployment have not yet been verified.
+Orriv is a Diana testnet workspace for compatible contracts protected by independent post-quantum approvals. An integrated application has completed a real proposal, two independent PQ approvals and execution on Diana using a restricted local test-account wallet adapter. The Vercel preview has also verified signed sessions, workspace reads, typed proposal preparation, and reconciliation of that execution. QoreX signing and a complete transaction flow on the public deployment have not yet been verified.
 
-The isolated simulation is also available at [orriv.vercel.app/demo](https://orriv.vercel.app/demo). It does not connect to Diana or a wallet. The Vercel deployment does not expose the live workspace.
+The isolated simulation is available at [orriv.vercel.app/demo](https://orriv.vercel.app/demo). It does not connect to Diana or a wallet. Live workspace availability depends on the explicit deployment configuration described below.
 
 ## Run locally
 
@@ -10,7 +10,7 @@ Tested with Node.js 26.7.0 and npm 11.19.0. Install the pinned dependencies with
 
 - `/` opens the entry screen.
 - `/demo` opens an isolated workspace in this browser tab. It uses session storage and never calls a wallet or RPC. Settings can restore the original fixture.
-- `/connect` and `/app` keep live access closed by default. An opt-in development-only local HTTPS server supplies the session boundary and Diana reads; production live routes remain closed.
+- `/connect` and `/app` keep live access closed by default. An opt-in local HTTPS server or explicitly configured Vercel adapter supplies the session boundary and Diana reads.
 - `/developers` describes integration requirements. A tested contract integration example is pending.
 
 By default these preview routes return 404 in production. An explicit testnet build can enable them; building alone does not deploy or verify the application.
@@ -33,7 +33,7 @@ The direct-TLS hosting mode requires one dedicated, non-autoscaled process for t
 
 Set `ORRIV_SESSION_NETWORK_MODE=public-direct-tls`, `ORRIV_PUBLIC_ORIGIN` to the exact public HTTPS origin with a DNS hostname, `ORRIV_PUBLIC_BIND_ADDRESS` to the intended listener IP, `ORRIV_PUBLIC_TLS_KEY_FILE` and `ORRIV_PUBLIC_TLS_CERT_FILE` to certificate files on the server, and `ORRIV_PUBLIC_NEXT_PORT=4317`. Supply the same server-owned Diana guard, deployment block and runtime pins listed above. Start `node --experimental-strip-types backend/chain/src/local-session-server.ts`. Firewall all other service ports, serve only through this TLS listener, and verify origin rejection, secure cookies, rate limiting, wallet access and receipt reconciliation on the actual host before sharing its URL. Never put signing keys or wallet recovery phrases on the server. This mode is prepared for a single-instance testnet deployment; no public deployment has yet been verified.
 
-An experimental Vercel adapter uses the migration in `backend/chain/migrations/orriv-session.sql` and a server-only pooled Neon `DATABASE_URL` for atomic challenges, hashed sessions, rate limits and history cursors. It requires the exact `ORRIV_PUBLIC_ORIGIN`, the Diana pins above, `ORRIV_VERCEL_LIVE_ENABLED=true`, and both public testnet build flags. Routes remain closed without explicit configuration. The adapter depends on Vercel ingress overwriting client IP headers and must not be used behind an untrusted proxy. The preview has passed initial authentication-negative and rate-limit checks; a complete Vercel wallet session and transaction flow has not yet been verified. Do not place wallet keys or recovery phrases in Neon or Vercel.
+An experimental Vercel adapter uses the migration in `backend/chain/migrations/orriv-session.sql` and a server-only pooled Neon `DATABASE_URL` for atomic challenges, hashed sessions, rate limits and history cursors. It requires the exact `ORRIV_PUBLIC_ORIGIN`, the Diana pins above, `ORRIV_VERCEL_LIVE_ENABLED=true`, and both public testnet build flags. Routes remain closed without explicit configuration. The adapter depends on Vercel ingress overwriting client IP headers and must not be used behind an untrusted proxy. The preview passed signed-session, authorization, rate-limit, typed-preparation and receipt-readback checks using project test accounts; a complete new Vercel transaction flow remains unverified. Do not place wallet keys or recovery phrases in Neon or Vercel.
 
 ## Checks
 
@@ -64,7 +64,7 @@ This test used a restricted local wallet adapter backed by project test accounts
 
 ## Diana contract proof
 
-The contracts in `contracts/` are an unaudited testnet draft. They provide a shared guard, a pause target and a registry target with typed operations. The guard validates distinct registered post-quantum approvals against Diana's precompiles; its governance controls target registration, policy and signer changes. The production frontend is not connected to these contracts.
+The contracts in `contracts/` are an unaudited testnet draft. They provide a shared guard, a pause target and a registry target with typed operations. The guard validates distinct registered post-quantum approvals against Diana's precompiles; its governance controls target registration, policy and signer changes. Live access requires an explicitly configured deployment and an authorized workspace account.
 
 The Unicode-name revision was exercised on Diana testnet (EVM chain ID 9800): a 1-of-2 approval paused its first target, and two independent approvals enabled an entry on its second target. Registry execution transaction `0xc17e05602825e74b190c0c0b6406933d4f7d3a9eb036570c6742c6bc3ca93de5` succeeded, and a separate backend read confirmed the entry was enabled. The earlier registry proof was performed outside the current live application.
 
