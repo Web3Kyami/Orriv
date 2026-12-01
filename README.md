@@ -2,6 +2,8 @@
 
 Orriv is a Diana testnet workspace for compatible contracts protected by independent post-quantum approvals. The isolated demo is available locally. An experimental local-only integration has completed a real proposal, two independent PQ approvals and execution on Diana using a restricted local test-account wallet adapter. QoreX signing and a public live deployment have not yet been verified.
 
+The isolated simulation is also available at [orriv.vercel.app/demo](https://orriv.vercel.app/demo). It does not connect to Diana or a wallet. The Vercel deployment does not expose the live workspace.
+
 ## Run locally
 
 Tested with Node.js 26.7.0 and npm 11.19.0. Install the pinned dependencies with `npm ci` at the repository root and in `backend/chain`, then run `npm run dev` from the root and open the local URL printed by Next.js.
