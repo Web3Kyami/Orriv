@@ -733,6 +733,27 @@ contract OrrivGuardTest {
         );
     }
 
+    function testTwoOfTwoGovernanceCannotReplaceSignerWithUnusableKey() public {
+        _mockSigner(C, bytes32(uint256(3)));
+        OrrivGuard.Action memory replacement = _replaceSignerAction(B, C, keccak256(_publicKey(3)));
+        bytes32 id = _propose(replacement, uint64(block.timestamp + 100));
+        _mockVerify(A, id, bytes32(uint256(1)), true);
+        guard.approve(id, A, _signature(1));
+
+        vm.mockCall(
+            address(0xa02),
+            abi.encodeWithSignature("pqcKeyStatus(address)", B),
+            abi.encode(false, uint8(1), _publicKey(2), false)
+        );
+        vm.expectRevert();
+        guard.approve(id, B, _signature(2));
+        vm.expectRevert();
+        vm.prank(EXECUTOR);
+        guard.execute(id);
+        require(guard.governanceThreshold() == 2, "unapproved recovery changed governance");
+        require(guard.proposalStatus(id) == OrrivGuard.Status.Pending, "failed recovery changed status");
+    }
+
     function testGovernanceCanRemoveSignerAndRejectsRemovalThatBreaksQuorum() public {
         _mockSigner(C, bytes32(uint256(3)));
         address[] memory threeSigners = new address[](3);
