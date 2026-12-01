@@ -1,4 +1,3 @@
-// @ts-expect-error Node's strip-types runner requires explicit TypeScript extensions.
 import { toLiveWorkspacePresentation, type DianaWorkspaceSnapshot } from "./workspace-presentation.ts";
 
 /** Validate the session scope and restore the gateway's JSON-encoded integer fields. */

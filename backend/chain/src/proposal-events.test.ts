@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { encodeAbiParameters, encodeEventTopics, getAddress, keccak256, parseAbi, parseAbiParameters, type Hex } from "viem";
-import { createDianaHttpProposalEventReader, createProposalEventReader, createProposalHistoryReader, type ProposalEventReader, type ProposalHistoryEventReader, type ProposalLog } from "./proposal-events.ts";
+import { createDianaHttpProposalEventReader, createProposalEventReader, createProposalHistoryReader, type ProposalCursorStore, type ProposalEventReader, type ProposalHistoryEventReader, type ProposalLog } from "./proposal-events.ts";
 
 const guard = "0x6268EB922444274C3Ee73d7F475a328f52c35c0F" as const;
 const proposer = getAddress("0x00000000000000000000000000000000000000a1");
@@ -263,4 +263,48 @@ test("cursor FIFO eviction permits long scans and preserves the active continuat
   const next = await api.list(lastContinuation);
   assert.equal(next.scannedFromBlock, 4_097n);
   assert.equal(next.complete, false);
+});
+
+test("shared cursor storage lets independent reader instances continue the pinned scan", async () => {
+  const entries = new Map<string, number>();
+  const sharedStore: ProposalCursorStore = {
+    async has(cursor) {
+      const expiry = entries.get(cursor);
+      if (expiry === undefined) return false;
+      if (expiry <= Date.now()) { entries.delete(cursor); return false; }
+      return true;
+    },
+    async remember(cursor, expiresAtMs, maxEntries) {
+      entries.delete(cursor);
+      while (entries.size >= maxEntries) entries.delete(entries.keys().next().value!);
+      entries.set(cursor, expiresAtMs);
+    },
+  };
+  const ranges: Array<[bigint, bigint]> = [];
+  const source = fixture({ getProposalLogs: async (_address, from, to) => { ranges.push([from, to]); return []; } });
+  const firstReader = createProposalHistoryReader(source, guard, codeHash, deploymentBlock, 2n, { cursorStore: sharedStore });
+  const secondReader = createProposalHistoryReader(source, guard, codeHash, deploymentBlock, 2n, { cursorStore: sharedStore });
+  const first = await firstReader.list();
+  const second = await secondReader.list(first.nextCursor!);
+  assert.deepEqual(ranges, [[100n, 101n], [102n, 103n]]);
+  assert.equal(second.snapshot.number, 104n);
+  assert.equal(second.scannedFromBlock, 102n);
+  assert.ok(second.nextCursor);
+});
+
+test("cursor store errors fail closed on lookup and cursor issuance", async () => {
+  const lookupFailure: ProposalCursorStore = {
+    async has() { throw new Error("offline"); },
+    async remember() {},
+  };
+  const normal = await reader(fixture()).list();
+  await assert.rejects(createProposalHistoryReader(fixture(), guard, codeHash, deploymentBlock, 2n,
+    { cursorStore: lookupFailure }).list(normal.nextCursor!), /cursor storage is unavailable/);
+
+  const rememberFailure: ProposalCursorStore = {
+    async has() { return false; },
+    async remember() { throw new Error("offline"); },
+  };
+  await assert.rejects(createProposalHistoryReader(fixture(), guard, codeHash, deploymentBlock, 2n,
+    { cursorStore: rememberFailure }).list(), /cursor storage is unavailable/);
 });

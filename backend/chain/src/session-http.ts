@@ -33,7 +33,7 @@ export interface SessionHttpAuth {
   createChallenge(input: { address: string; origin: string }): Promise<SessionChallenge>;
   verifyChallenge(input: { challengeId: string; signature: string; origin: string }): Promise<{ token: string; expiresAt: string }>;
   authorizeSession(input: { token: string; origin: string }): Promise<SessionIdentity>;
-  logout(input: { token: string; origin: string }): void;
+  logout(input: { token: string; origin: string }): void | Promise<void>;
 }
 
 export interface SessionHttpConfig {
@@ -289,13 +289,13 @@ export function createSessionHttpHandler(configInput: SessionHttpConfig, depende
           origin,
         });
         if (!escapeCookieToken(session.token)) {
-          dependencies.auth.logout({ token: session.token, origin });
+          await dependencies.auth.logout({ token: session.token, origin });
           throw new HttpBoundaryError(503, "Service unavailable");
         }
         const remainingSeconds = Math.floor((Date.parse(session.expiresAt) - now()) / 1000);
         const maxAge = Math.min(cookieAgeLimit, remainingSeconds);
         if (!Number.isFinite(remainingSeconds) || maxAge < 1) {
-          dependencies.auth.logout({ token: session.token, origin });
+          await dependencies.auth.logout({ token: session.token, origin });
           throw new HttpBoundaryError(503, "Service unavailable");
         }
         return jsonResponse(
@@ -399,7 +399,10 @@ export function createSessionHttpHandler(configInput: SessionHttpConfig, depende
       if (!hasExactKeys(body, [])) throw new HttpBoundaryError(400, "Invalid request");
       if (operation === "logout") {
         const token = sessionTokenFromCookie(request);
-        if (token) dependencies.auth.logout({ token, origin });
+        if (token) {
+          try { await dependencies.auth.logout({ token, origin }); }
+          catch { return jsonResponse({ error: "Service unavailable" }, 503, { "Set-Cookie": expiredSessionCookie }); }
+        }
         return emptyResponse(204, { "Set-Cookie": expiredSessionCookie });
       }
 
@@ -416,7 +419,10 @@ export function createSessionHttpHandler(configInput: SessionHttpConfig, depende
       const response = errorResponse(error);
       if (error instanceof SessionAuthError && error.code === "SESSION_INVALID") {
         const token = sessionTokenFromCookie(request);
-        if (token) dependencies.auth.logout({ token, origin });
+        if (token) {
+          try { await dependencies.auth.logout({ token, origin }); }
+          catch { return jsonResponse({ error: "Service unavailable" }, 503, { "Set-Cookie": expiredSessionCookie }); }
+        }
         response.headers.set("Set-Cookie", expiredSessionCookie);
       }
       return response;

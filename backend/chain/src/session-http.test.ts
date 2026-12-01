@@ -56,6 +56,30 @@ function post(path: string, body: string, options: { origin?: string; contentTyp
   return new Request(`${origin}${path}`, { method: "POST", headers, body });
 }
 
+test("logout waits for durable revocation and clears cookie even when storage fails", async () => {
+  const base = createSessionAuth({ origin, domain: "orriv.example", workspaceId }, {
+    verifyPersonalSignature: async () => true, isWorkspaceMember: async () => true,
+  });
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let fail = false, completed = false;
+  const handler = createSessionHttpHandler({ origin }, {
+    auth: { ...base, logout: async () => { await pending; if (fail) throw new Error("private"); } },
+    getTrustedRateLimitKey: async () => "test", consumeRateLimit: async () => true,
+    readWorkspace: async () => ({}),
+  });
+  const cookie = `__Host-orriv_session=${"a".repeat(43)}`;
+  const response = handler(post("/session/logout", "{}", { cookie })).then(value => { completed = true; return value; });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(completed, false);
+  release();
+  assert.equal((await response).status, 204);
+  fail = true;
+  const rejected = await handler(post("/session/logout", "{}", { cookie }));
+  assert.equal(rejected.status, 503);
+  assert.match(rejected.headers.get("set-cookie") ?? "", /Max-Age=0/);
+});
+
 async function json(response: Response): Promise<any> {
   return await response.json();
 }

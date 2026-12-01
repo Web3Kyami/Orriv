@@ -1,8 +1,5 @@
-// @ts-expect-error Node's strip-types runner requires explicit TypeScript extensions.
 import { DianaProviderConnection, type Eip1193Provider } from "./provider/diana-provider.ts";
-// @ts-expect-error Node's strip-types runner requires explicit TypeScript extensions.
 import { SessionClient } from "./provider/session-client.ts";
-// @ts-expect-error Node's strip-types runner requires explicit TypeScript extensions.
 import { BrowserSessionTransport, type FetchLike } from "./browser-session-transport.ts";
 
 /** Creates the wallet/session pair for an explicitly enabled, same-origin session API. */

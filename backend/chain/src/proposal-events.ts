@@ -21,6 +21,47 @@ const eventAbi = parseAbi([
 export const DEFAULT_PROPOSAL_PAGE_BLOCKS = 1_000n;
 export const MAX_PROPOSAL_PAGE_BLOCKS = 5_000n;
 const MAX_ISSUED_CURSORS = 4_096;
+const PROPOSAL_CURSOR_TTL_MS = 15 * 60 * 1_000;
+
+/**
+ * Storage for cursors issued by a proposal history reader. Implementations must
+ * atomically expire stale entries and enforce maxEntries on every remember call.
+ * Shared stores let serverless instances continue pagination across requests.
+ */
+export interface ProposalCursorStore {
+  has(cursor: string): Promise<boolean>;
+  remember(cursor: string, expiresAtMs: number, maxEntries: number): Promise<void>;
+}
+
+export interface ProposalHistoryReaderOptions {
+  cursorStore?: ProposalCursorStore;
+}
+
+class ProcessProposalCursorStore implements ProposalCursorStore {
+  private readonly issued = new Map<string, number>();
+
+  async has(cursor: string): Promise<boolean> {
+    const expiresAt = this.issued.get(cursor);
+    if (expiresAt === undefined) return false;
+    if (expiresAt <= Date.now()) {
+      this.issued.delete(cursor);
+      return false;
+    }
+    return true;
+  }
+
+  async remember(cursor: string, expiresAtMs: number, maxEntries: number): Promise<void> {
+    const now = Date.now();
+    for (const [key, expiresAt] of this.issued) if (expiresAt <= now) this.issued.delete(key);
+    this.issued.delete(cursor);
+    while (this.issued.size >= maxEntries) {
+      const oldest = this.issued.keys().next().value;
+      if (oldest === undefined) break;
+      this.issued.delete(oldest);
+    }
+    this.issued.set(cursor, expiresAtMs);
+  }
+}
 
 export interface ProposalLog {
   address: string;
@@ -199,12 +240,18 @@ export function createProposalHistoryReader(
   trustedGuardRuntimeCodeHash: string,
   guardDeploymentBlock: bigint,
   pageBlocks: bigint = DEFAULT_PROPOSAL_PAGE_BLOCKS,
+  options: ProposalHistoryReaderOptions = {},
 ) {
   const guard = checkedGuard(guardText);
   const trustedCodeHash = checkedCodeHash(trustedGuardRuntimeCodeHash);
   if (guardDeploymentBlock < 0n) fail("INVALID_INPUT", "guard deployment block must be nonnegative");
   if (pageBlocks < 1n || pageBlocks > MAX_PROPOSAL_PAGE_BLOCKS) fail("INVALID_INPUT", "proposal event page size is outside safe bounds");
-  const issuedCursors = new Set<string>();
+  const cursorStore = options.cursorStore ?? new ProcessProposalCursorStore();
+
+  async function cursorStoreCall<T>(operation: () => Promise<T>): Promise<T> {
+    try { return await operation(); }
+    catch { fail("CHAIN_UNAVAILABLE", "proposal event cursor storage is unavailable; restart pagination when storage recovers"); }
+  }
 
   async function assertNetworkAndPin(snapshot: BlockSnapshot): Promise<void> {
     try {
@@ -237,7 +284,7 @@ export function createProposalHistoryReader(
     let nextBlock = guardDeploymentBlock;
     if (cursorText !== undefined) {
       const cursor = decodeCursor(cursorText);
-      if (!issuedCursors.has(cursorText)) fail("INVALID_INPUT", "proposal event cursor is unknown or expired; restart pagination from the deployment block");
+      if (!await cursorStoreCall(() => cursorStore.has(cursorText))) fail("INVALID_INPUT", "proposal event cursor is unknown or expired; restart pagination from the deployment block");
       if (cursor.guard.toLowerCase() !== guard.toLowerCase()
         || cursor.guardCodeHash.toLowerCase() !== trustedCodeHash.toLowerCase()
         || BigInt(cursor.deploymentBlock) !== guardDeploymentBlock || BigInt(cursor.pageBlocks) !== pageBlocks) {
@@ -320,10 +367,8 @@ export function createProposalHistoryReader(
     await assertCanonical(snapshot);
     const following = toBlock + 1n;
     const complete = following > snapshot.number;
-    if (cursorText) {
-      issuedCursors.delete(cursorText);
-      issuedCursors.add(cursorText);
-    }
+    const expiresAtMs = Date.now() + PROPOSAL_CURSOR_TTL_MS;
+    if (cursorText) await cursorStoreCall(() => cursorStore.remember(cursorText, expiresAtMs, MAX_ISSUED_CURSORS));
     const nextCursor = complete ? null : encodeCursor({
       version: 1,
       guard: guard.toLowerCase(),
@@ -335,13 +380,7 @@ export function createProposalHistoryReader(
       snapshotTimestamp: snapshot.timestamp.toString(),
       nextBlock: following.toString(),
     });
-    if (nextCursor) {
-      if (issuedCursors.size >= MAX_ISSUED_CURSORS) {
-        const oldest = issuedCursors.values().next().value;
-        if (oldest !== undefined) issuedCursors.delete(oldest);
-      }
-      issuedCursors.add(nextCursor);
-    }
+    if (nextCursor) await cursorStoreCall(() => cursorStore.remember(nextCursor, expiresAtMs, MAX_ISSUED_CURSORS));
     return { chainId: DIANA_CHAIN_ID, guard, guardRuntimeCodeHash: trustedCodeHash, snapshot, scannedFromBlock: fromBlock, scannedToBlock: toBlock, events, complete, nextCursor };
   }
 
@@ -354,9 +393,10 @@ export function createProposalEventReader(
   trustedGuardRuntimeCodeHash: string,
   guardDeploymentBlock: bigint,
   pageBlocks: bigint = DEFAULT_PROPOSAL_PAGE_BLOCKS,
+  options: ProposalHistoryReaderOptions = {},
 ) {
   const history = createProposalHistoryReader({ ...reader, getProposalLogs: reader.getProposalCreatedLogs }, guardText,
-    trustedGuardRuntimeCodeHash, guardDeploymentBlock, pageBlocks);
+    trustedGuardRuntimeCodeHash, guardDeploymentBlock, pageBlocks, options);
   return {
     async list(cursor?: string): Promise<Omit<ProposalEventPage, "events"> & { events: ProposalCreatedEvent[] }> {
       const page = await history.list(cursor);
