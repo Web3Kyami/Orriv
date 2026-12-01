@@ -93,6 +93,38 @@ test("workspace reads authoritative Diana policy, eligible keys, target wiring, 
   assert.equal(snapshot.block.number, 123n);
 });
 
+test("workspace overlaps independent Diana reads while preserving canonical snapshot and evidence", async () => {
+  const base = fixture();
+  let activeReads = 0;
+  let peakReads = 0;
+  const delayed = async <T>(read: () => Promise<T>): Promise<T> => {
+    activeReads++;
+    peakReads = Math.max(peakReads, activeReads);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 2));
+      return await read();
+    } finally {
+      activeReads--;
+    }
+  };
+  const reader: ChainReader = {
+    ...base,
+    getBytecode: (...args) => delayed(() => base.getBytecode(...args)),
+    readWorkspaceNameRaw: (...args) => delayed(() => base.readWorkspaceNameRaw(...args)),
+    readGuard: (...args) => delayed(() => base.readGuard(...args)),
+    readTarget: (...args) => delayed(() => base.readTarget(...args)),
+    readKeyStatus: (...args) => delayed(() => base.readKeyStatus(...args)),
+    readTargetRegistrationCodeHash: (...args) => delayed(() => base.readTargetRegistrationCodeHash(...args)),
+  };
+  const snapshot = await createDianaGateway(reader, guard, codeHash).getWorkspace();
+  assert.ok(peakReads > 1, "independent block-pinned reads should overlap");
+  assert.ok(peakReads <= 4, `gateway RPC fanout exceeded its ceiling: ${peakReads}`);
+  assert.equal(snapshot.block.number, 123n);
+  assert.deepEqual(snapshot.signers.map(signer => signer.address), [signerA, signerB]);
+  assert.deepEqual(snapshot.targets.map(target => target.address), [pause, registry]);
+  assert.ok(snapshot.targets.every(target => target.runtimeCodeHash === codeHash));
+});
+
 test("workspace names preserve valid Unicode UTF-8 byte-for-byte up to the 1024-byte contract limit", async () => {
   const base = fixture();
   const names = ["長い名前".repeat(30) + " 🛰️", "woman technologist 👩‍💻", "é", "e\u0301", "界".repeat(341), "x".repeat(1024)];

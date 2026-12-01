@@ -24,6 +24,22 @@ export const MAX_REGISTRATION_LOG_SCAN_BLOCKS = 20_000n;
 const REGISTRATION_LOG_CHUNK_BLOCKS = 1_000n;
 const KEY_STATUS_PRECOMPILE = "0x0000000000000000000000000000000000000a02" as Address;
 const ZERO32 = `0x${"0".repeat(64)}` as Hex;
+const MAX_PARALLEL_WORKSPACE_ITEMS = 4;
+const MAX_CONCURRENT_GATEWAY_READS = 4;
+
+async function mapConcurrent<T, R>(items: readonly T[], limit: number, mapper: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index]!, index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
 
 const guardAbi = parseAbi([
   "function workspaceId() view returns (address)",
@@ -387,13 +403,42 @@ export function createDianaGateway(
 ) {
   const guard = addressInput(guardText);
   const expectedGuardHash = asHex32(expectedGuardRuntimeCodeHash, "trusted guard runtime hash");
+  let activeReads = 0;
+  const readQueue: Array<() => void> = [];
+  const limitRead = <T>(read: () => Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
+    const execute = async (): Promise<void> => {
+      activeReads++;
+      try {
+        resolve(await read());
+      } catch (error) {
+        reject(error);
+      } finally {
+        activeReads--;
+        readQueue.shift()?.();
+      }
+    };
+    if (activeReads < MAX_CONCURRENT_GATEWAY_READS) void execute();
+    else readQueue.push(() => { void execute(); });
+  });
+  // This gateway-wide semaphore covers nested Promise.all calls and concurrent callers.
+  const boundedReader: ChainReader = {
+    getChainId: () => limitRead(() => reader.getChainId()),
+    getBlockNumber: () => limitRead(() => reader.getBlockNumber()),
+    getBlock: number => limitRead(() => reader.getBlock(number)),
+    getBytecode: (address, block) => limitRead(() => reader.getBytecode(address, block)),
+    readWorkspaceNameRaw: (address, block) => limitRead(() => reader.readWorkspaceNameRaw(address, block)),
+    readGuard: (address, name, args, block) => limitRead(() => reader.readGuard(address, name, args, block)),
+    readTarget: (address, name, args, block) => limitRead(() => reader.readTarget(address, name, args, block)),
+    readKeyStatus: (address, block) => limitRead(() => reader.readKeyStatus(address, block)),
+    readTargetRegistrationCodeHash: (address, kind, block) => limitRead(() => reader.readTargetRegistrationCodeHash(address, kind, block)),
+  };
 
   async function blockSnapshot(): Promise<BlockSnapshot> {
     try {
-      const chainId = await reader.getChainId();
+      const chainId = await boundedReader.getChainId();
       if (chainId !== DIANA_CHAIN_ID) fail("WRONG_NETWORK", `expected Diana EVM chain ${DIANA_CHAIN_ID}`);
-      const number = await reader.getBlockNumber();
-      const block = await reader.getBlock(number);
+      const number = await boundedReader.getBlockNumber();
+      const block = await boundedReader.getBlock(number);
       if (block.number !== number || !/^0x[0-9a-fA-F]{64}$/.test(block.hash) || block.timestamp < 0n) {
         fail("MALFORMED_CHAIN_DATA", "malformed Diana block snapshot");
       }
@@ -406,7 +451,7 @@ export function createDianaGateway(
 
   async function assertCanonical(block: BlockSnapshot): Promise<void> {
     try {
-      const current = await reader.getBlock(block.number);
+      const current = await boundedReader.getBlock(block.number);
       if (current.hash.toLowerCase() !== block.hash.toLowerCase()) {
         fail("CHAIN_UNAVAILABLE", "snapshot block was reorganized during the read; retry the snapshot");
       }
@@ -418,7 +463,7 @@ export function createDianaGateway(
 
   async function readGuard<T>(name: GuardReadName, args: readonly unknown[], block: BlockSnapshot): Promise<T> {
     try {
-      return await reader.readGuard(guard, name, args, block) as T;
+      return await boundedReader.readGuard(guard, name, args, block) as T;
     } catch {
       fail("CHAIN_UNAVAILABLE", `Diana guard read failed: ${name}`);
     }
@@ -426,7 +471,7 @@ export function createDianaGateway(
 
   async function readWorkspaceName(block: BlockSnapshot): Promise<string> {
     try {
-      return decodeWorkspaceNameReturn(await reader.readWorkspaceNameRaw(guard, block));
+      return decodeWorkspaceNameReturn(await boundedReader.readWorkspaceNameRaw(guard, block));
     } catch (error) {
       if (error instanceof ChainReadError) throw error;
       fail("CHAIN_UNAVAILABLE", "Diana workspace name read failed");
@@ -435,7 +480,7 @@ export function createDianaGateway(
 
   async function readCode(address: Address, block: BlockSnapshot): Promise<{ code: Hex; hash: Hex }> {
     try {
-      const code = await reader.getBytecode(address, block);
+      const code = await boundedReader.getBytecode(address, block);
       if (!code || code === "0x") fail("MALFORMED_CHAIN_DATA", `no runtime code at ${address}`);
       return { code, hash: keccak256(code) };
     } catch (error) {
@@ -453,71 +498,70 @@ export function createDianaGateway(
   }
 
   async function readSigner(address: Address, block: BlockSnapshot): Promise<SignerSnapshot> {
-    const member = asBool(await readGuard("isSigner", [address], block), "signer membership");
-    const eligibility = asTuple(await readGuard("signerEligibility", [address], block), 3, "signer eligibility");
-    const eligibilityMember = asBool(eligibility[0], "signer eligibility membership");
-    const eligibleFromGuard = asBool(eligibility[1], "signer eligibility");
-    const guardFingerprint = asHex32(eligibility[2], "guard signer fingerprint");
-    if (!member || !eligibilityMember) fail("MALFORMED_CHAIN_DATA", "signer list and guard membership disagree");
     let status: unknown;
     try {
-      status = await reader.readKeyStatus(address, block);
-    } catch {
-      fail("CHAIN_UNAVAILABLE", `Diana key registry read failed for ${address}`);
+      const [memberRaw, eligibilityRaw, statusRaw] = await Promise.all([
+        readGuard("isSigner", [address], block),
+        readGuard("signerEligibility", [address], block),
+        boundedReader.readKeyStatus(address, block),
+      ]);
+      status = statusRaw;
+      const member = asBool(memberRaw, "signer membership");
+      const eligibility = asTuple(eligibilityRaw, 3, "signer eligibility");
+      const eligibilityMember = asBool(eligibility[0], "signer eligibility membership");
+      const eligibleFromGuard = asBool(eligibility[1], "signer eligibility");
+      const guardFingerprint = asHex32(eligibility[2], "guard signer fingerprint");
+      if (!member || !eligibilityMember) fail("MALFORMED_CHAIN_DATA", "signer list and guard membership disagree");
+      const [registeredRaw, algorithmRaw, keyRaw, possessionRaw] = asTuple(status, 4, "key status");
+      const registered = asBool(registeredRaw, "key registration");
+      const algorithmId = asSmallInt(algorithmRaw, "key algorithm");
+      const possessionProven = asBool(possessionRaw, "key possession status");
+      if (typeof keyRaw !== "string" || !/^0x(?:[0-9a-fA-F]{2})*$/.test(keyRaw)) {
+        fail("MALFORMED_CHAIN_DATA", "malformed key status public key");
+      }
+      const eligible = registered && algorithmId === ML_DSA_87 && possessionProven && keyRaw.length === 2 + ML_DSA_87_PUBLIC_KEY_BYTES * 2;
+      const fingerprint = eligible ? keccak256(keyRaw as Hex) : null;
+      if (eligible !== eligibleFromGuard || (eligible && fingerprint !== guardFingerprint) || (!eligible && guardFingerprint !== ZERO32)) {
+        fail("MALFORMED_CHAIN_DATA", "registry and guard signer eligibility disagree");
+      }
+      return { address, eligible, registered, possessionProven, algorithmId, keyFingerprint: fingerprint };
+    } catch (error) {
+      if (error instanceof ChainReadError) throw error;
+      fail("CHAIN_UNAVAILABLE", `Diana signer evidence read failed for ${address}`);
     }
-    const [registeredRaw, algorithmRaw, keyRaw, possessionRaw] = asTuple(status, 4, "key status");
-    const registered = asBool(registeredRaw, "key registration");
-    const algorithmId = asSmallInt(algorithmRaw, "key algorithm");
-    const possessionProven = asBool(possessionRaw, "key possession status");
-    if (typeof keyRaw !== "string" || !/^0x(?:[0-9a-fA-F]{2})*$/.test(keyRaw)) {
-      fail("MALFORMED_CHAIN_DATA", "malformed key status public key");
-    }
-    const eligible = registered && algorithmId === ML_DSA_87 && possessionProven && keyRaw.length === 2 + ML_DSA_87_PUBLIC_KEY_BYTES * 2;
-    const fingerprint = eligible ? keccak256(keyRaw as Hex) : null;
-    if (eligible !== eligibleFromGuard || (eligible && fingerprint !== guardFingerprint) || (!eligible && guardFingerprint !== ZERO32)) {
-      fail("MALFORMED_CHAIN_DATA", "registry and guard signer eligibility disagree");
-    }
-    return { address, eligible, registered, possessionProven, algorithmId, keyFingerprint: fingerprint };
   }
 
   async function inspectTarget(kind: "pause" | "registry", address: Address, block: BlockSnapshot): Promise<TargetSnapshot> {
     const registeredName = kind === "pause" ? "isPauseTarget" : "isRegistryTarget";
     const registered = asBool(await readGuard(registeredName, [address], block), "target registration");
     if (!registered) fail("MALFORMED_CHAIN_DATA", `listed ${kind} target is not registered`);
-    const { hash } = await readCode(address, block);
-    let targetGuard: unknown;
-    try {
-      targetGuard = await reader.readTarget(address, "guard", [], block);
-    } catch {
-      fail("CHAIN_UNAVAILABLE", `target guard read failed at ${address}`);
-    }
+    const [codeEvidence, targetGuard, targetState, rawEventHash] = await Promise.all([
+      readCode(address, block),
+      boundedReader.readTarget(address, "guard", [], block).catch(() => fail("CHAIN_UNAVAILABLE", `target guard read failed at ${address}`)),
+      kind === "pause"
+        ? boundedReader.readTarget(address, "paused", [], block).catch(() => fail("CHAIN_UNAVAILABLE", `pause state read failed at ${address}`))
+        : Promise.resolve(undefined),
+      readRegistrationPin(address, kind, block),
+    ]);
+    const hash = codeEvidence.hash;
     const wiredGuard = asAddress(targetGuard, "target guard");
     if (wiredGuard !== guard) fail("MALFORMED_CHAIN_DATA", `target guard wiring differs at ${address}`);
-    if (kind === "pause") {
-      let paused: unknown;
-      try {
-        paused = await reader.readTarget(address, "paused", [], block);
-      } catch {
-        fail("CHAIN_UNAVAILABLE", `pause state read failed at ${address}`);
-      }
-    const eventHash = asHex32(await readRegistrationPin(address, kind, block), "target registration code hash");
-      if (eventHash.toLowerCase() !== hash.toLowerCase()) fail("MALFORMED_CHAIN_DATA", `registered ${kind} target runtime changed at ${address}`);
-      const trustedHash = callerPinnedImmutableTargetRuntimeHashes[address.toLowerCase()];
-      const compatibilityAssurance = typeof trustedHash === "string" && trustedHash.toLowerCase() === hash.toLowerCase()
-        ? "caller-pinned-runtime-match" : "unverified";
-      return { kind, address, registered: true, guard: wiredGuard, runtimeCodeHash: hash, compatibilityAssurance, proxySafety: "unverified", paused: asBool(paused, "pause state"), registryReadbackAvailable: false };
-    }
-    const eventHash = asHex32(await readRegistrationPin(address, kind, block), "target registration code hash");
+    const eventHash = asHex32(rawEventHash, "target registration code hash");
     if (eventHash.toLowerCase() !== hash.toLowerCase()) fail("MALFORMED_CHAIN_DATA", `registered ${kind} target runtime changed at ${address}`);
     const trustedHash = callerPinnedImmutableTargetRuntimeHashes[address.toLowerCase()];
     const compatibilityAssurance = typeof trustedHash === "string" && trustedHash.toLowerCase() === hash.toLowerCase()
       ? "caller-pinned-runtime-match" : "unverified";
-    return { kind, address, registered: true, guard: wiredGuard, runtimeCodeHash: hash, compatibilityAssurance, proxySafety: "unverified", registryReadbackAvailable: false };
+    return {
+      kind, address, registered: true, guard: wiredGuard, runtimeCodeHash: hash,
+      compatibilityAssurance, proxySafety: "unverified",
+      ...(kind === "pause" ? { paused: asBool(targetState, "pause state") } : {}),
+      registryReadbackAvailable: false,
+    };
   }
 
   async function readRegistrationPin(address: Address, kind: "pause" | "registry", block: BlockSnapshot): Promise<unknown> {
     try {
-      return await reader.readTargetRegistrationCodeHash(address, kind, block);
+      return await boundedReader.readTargetRegistrationCodeHash(address, kind, block);
     } catch (error) {
       if (error instanceof ChainReadError) throw error;
       fail("CHAIN_UNAVAILABLE", `target registration evidence read failed at ${address}`);
@@ -527,43 +571,58 @@ export function createDianaGateway(
   async function getWorkspace(): Promise<WorkspaceSnapshot> {
     const block = await blockSnapshot();
     try {
-      const guardHash = await assertGuardRuntime(block);
-      const workspaceId = asAddress(await readGuard("workspaceId", [], block), "workspace id");
+      const [guardHash, workspaceIdRaw, workspaceName, executorRaw, epochRaw, pauseRaw, unpauseRaw, registryRaw, governanceRaw, signerCountRaw] = await Promise.all([
+        assertGuardRuntime(block),
+        readGuard("workspaceId", [], block),
+        readWorkspaceName(block),
+        readGuard("authorizedExecutor", [], block),
+        readGuard("policyEpoch", [], block),
+        readGuard("pauseThreshold", [], block),
+        readGuard("unpauseThreshold", [], block),
+        readGuard("registryThreshold", [], block),
+        readGuard("governanceThreshold", [], block),
+        readGuard("signerCount", [], block),
+      ]);
+      const workspaceId = asAddress(workspaceIdRaw, "workspace id");
       if (workspaceId !== guard) fail("MALFORMED_CHAIN_DATA", "workspace identity differs from the guard address");
-      const workspaceName = await readWorkspaceName(block);
-      const executor = asAddress(await readGuard("authorizedExecutor", [], block), "authorized executor");
-      const epoch = asBigInt(await readGuard("policyEpoch", [], block), "policy epoch");
-      const pause = asSmallInt(await readGuard("pauseThreshold", [], block), "pause threshold");
-      const unpause = asSmallInt(await readGuard("unpauseThreshold", [], block), "unpause threshold");
-      const registry = asSmallInt(await readGuard("registryThreshold", [], block), "registry threshold");
-      const governance = asSmallInt(await readGuard("governanceThreshold", [], block), "governance threshold");
-      const signerCount = asBigInt(await readGuard("signerCount", [], block), "signer count");
+      const executor = asAddress(executorRaw, "authorized executor");
+      const epoch = asBigInt(epochRaw, "policy epoch");
+      const pause = asSmallInt(pauseRaw, "pause threshold");
+      const unpause = asSmallInt(unpauseRaw, "unpause threshold");
+      const registry = asSmallInt(registryRaw, "registry threshold");
+      const governance = asSmallInt(governanceRaw, "governance threshold");
+      const signerCount = asBigInt(signerCountRaw, "signer count");
       if (signerCount < 2n || signerCount > BigInt(MAX_SIGNERS)) fail("MALFORMED_CHAIN_DATA", "invalid signer count");
       if ([pause, unpause, registry, governance].some((threshold) => threshold === 0 || BigInt(threshold) > signerCount) || governance < Math.max(pause, unpause, registry)) {
         fail("MALFORMED_CHAIN_DATA", "guard policy thresholds are invalid or unreachable");
       }
-      const signers: SignerSnapshot[] = [];
+      const signerIndexes = Array.from({ length: Number(signerCount) }, (_, index) => BigInt(index));
+      const signerAddresses = await mapConcurrent(signerIndexes, MAX_PARALLEL_WORKSPACE_ITEMS, async index =>
+        asAddress(await readGuard("signerAt", [index], block), "signer address"));
       const seenSigners = new Set<Address>();
-      for (let i = 0n; i < signerCount; i++) {
-        const signer = asAddress(await readGuard("signerAt", [i], block), "signer address");
+      for (const signer of signerAddresses) {
         if (seenSigners.has(signer)) fail("MALFORMED_CHAIN_DATA", "duplicate signer address in guard list");
         seenSigners.add(signer);
-        signers.push(await readSigner(signer, block));
       }
-      const pauseCount = asBigInt(await readGuard("pauseTargetCount", [], block), "pause target count");
-      const registryCount = asBigInt(await readGuard("registryTargetCount", [], block), "registry target count");
+      const signers = await mapConcurrent(signerAddresses, MAX_PARALLEL_WORKSPACE_ITEMS, signer => readSigner(signer, block));
+      const [pauseCountRaw, registryCountRaw] = await Promise.all([
+        readGuard("pauseTargetCount", [], block),
+        readGuard("registryTargetCount", [], block),
+      ]);
+      const pauseCount = asBigInt(pauseCountRaw, "pause target count");
+      const registryCount = asBigInt(registryCountRaw, "registry target count");
       if (pauseCount > BigInt(MAX_TARGETS_PER_KIND) || registryCount > BigInt(MAX_TARGETS_PER_KIND)) {
         fail("MALFORMED_CHAIN_DATA", "invalid target count");
       }
-      const targets: TargetSnapshot[] = [];
-      for (let i = 0n; i < pauseCount; i++) {
-        const target = asAddress(await readGuard("pauseTargetAt", [i], block), "pause target address");
-        targets.push(await inspectTarget("pause", target, block));
-      }
-      for (let i = 0n; i < registryCount; i++) {
-        const target = asAddress(await readGuard("registryTargetAt", [i], block), "registry target address");
-        targets.push(await inspectTarget("registry", target, block));
-      }
+      const targetEntries = [
+        ...Array.from({ length: Number(pauseCount) }, (_, index) => ({ kind: "pause" as const, index: BigInt(index) })),
+        ...Array.from({ length: Number(registryCount) }, (_, index) => ({ kind: "registry" as const, index: BigInt(index) })),
+      ];
+      const targets = await mapConcurrent(targetEntries, MAX_PARALLEL_WORKSPACE_ITEMS, async ({ kind, index }) => {
+        const readName = kind === "pause" ? "pauseTargetAt" : "registryTargetAt";
+        const target = asAddress(await readGuard(readName, [index], block), `${kind} target address`);
+        return inspectTarget(kind, target, block);
+      });
       await assertCanonical(block);
       return {
         chainId: DIANA_CHAIN_ID,
@@ -641,7 +700,7 @@ export function createDianaGateway(
     await assertGuardRuntime(block);
     const evidence = await inspectTarget("registry", target, block);
     try {
-      const enabled = asBool(await reader.readTarget(target, "isEntryEnabled", [account], block), "registry entry state");
+      const enabled = asBool(await boundedReader.readTarget(target, "isEntryEnabled", [account], block), "registry entry state");
       await assertCanonical(block);
       return { block, target: { ...evidence, registryReadbackAvailable: true }, account, enabled };
     } catch (error) {

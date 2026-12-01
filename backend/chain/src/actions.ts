@@ -6,6 +6,7 @@ import {
   type Address,
   type Hex,
 } from "viem";
+// @ts-ignore Node's strip-types runner requires explicit TypeScript extensions.
 import { DIANA_CHAIN_ID, MAX_SIGNERS } from "./index.ts";
 
 export const MAX_EXPIRY_SECONDS = 30n * 24n * 60n * 60n;

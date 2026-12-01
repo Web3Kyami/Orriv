@@ -1,0 +1,17 @@
+# Diana testnet audit notes
+
+This is a testnet prototype, not an assurance of security or a completed external audit. The [first QCAI report](audit/qcai-stage-1-2026-11-29.pdf) was generated on 29 November 2026 using the Ethereum EVM/Solidity setting. Its SHA-256 is `4c3d0aa6988c1a80ed3a202511f97738c60396a4d57ebc6c101549e23362557f`. The owner confirmed submitting the prepared flattened guard with SHA-256 `056bf2e73eea0bfcc9a478260e2a2c540a2e27a4643a2e3032f559366ada7e7e`; the report itself does not contain a source hash and its line references do not align reliably with the current source. A second same-setting report is outstanding. No audit completion or certification is claimed.
+
+## Stage 1 findings
+
+- **Target-registration access control (high):** anyone can propose a typed action; proposing does not register a target. Execution requires the configured executor, a current governance quorum and distinct valid approvals. Registration checks the target wiring and runtime code. See `testExecutorCanExecuteOnlyAfterDistinctRegisteredApprovals`, `testRegistrationRejectsNoCodeAndMiswiredTargets` and `testTargetCodeChangeAfterApprovalInvalidatesRegistration`. A target's code and wiring still need independent review for hidden authority paths.
+- **Signer-index subtraction (medium):** removal checks `isSigner` before subtracting one; replacement checks membership before using the index. Solidity 0.8 checked arithmetic also reverts on underflow. See `testGovernanceCanRemoveSignerAndRejectsRemovalThatBreaksQuorum` and `testReplaceSignerIsAtomicAtTwoOfTwoAndChecksKeyUniqueness`.
+- **External-call reentrancy (medium):** `approve` and `execute` are non-reentrant. Execution marks the proposal executed before the target call; a revert rolls the transaction back. See `testTargetFailureRollsBackTerminalProposalState`. External contract behavior remains part of the target trust boundary.
+- **Approval-key loop (low):** the signer set is bounded at 16, and approval revalidation is bounded by that set. Quorum revalidates current fingerprints and ignores invalid or duplicate keys. See `testStaleExtraApprovalDoesNotBlockRemainingDistinctQuorum` and `testDuplicateKeyCannotApproveTwiceUnderDifferentSignerAddresses`.
+- **ERC compliance (informational):** the guard and example targets are administration contracts, not ERC token implementations; token interface compliance is not their purpose.
+
+## Post-quantum boundary and limits
+
+`approve` calls Diana's `pqcVerify` at `0x0000000000000000000000000000000000000a01` over the exact approval message, and uses `pqcKeyStatus` at `0x0000000000000000000000000000000000000a02` to check the current registered key. `execute` rechecks approval fingerprints and distinct quorum. Tests include `testApprovalRejectsMalformedVerifierResultAndFalseVerification`, `testKeyRotationBetweenReviewAndApprovalInvalidatesOldSignature`, and `testStaleQuorumRaceRollsBackExecutionWithoutTargetMutation`.
+
+Diana rejected one real rotation-back attempt under its retired-key rule, but recovery and migration coverage remains incomplete. The contract binds approvals to key fingerprints rather than a monotonic key version; the hypothetical rotation-back hazard is demonstrated by `testHypotheticalRegistryK1ToK2ToK1RotationResurrectsOldApproval`. Cancel and recreate pending proposals after a key change. Local tests mock the chain precompiles; the real Diana proof is described in the README.

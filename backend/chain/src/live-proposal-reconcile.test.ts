@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { encodeAbiParameters, encodeEventTopics, keccak256, parseAbi, type Hex } from 'viem';
+import { pauseAction, prepareProposeRequest } from './actions.ts';
+import { createLiveProposalReconciler } from './live-proposal-reconcile.ts';
+import type { ExecutionChainReader } from './execution.ts';
+import type { ProposalHistoryEventReader } from './proposal-events.ts';
+import type { ProposalSnapshot } from './index.ts';
+const guard='0x1111111111111111111111111111111111111111', signer='0x2222222222222222222222222222222222222222', target='0x3333333333333333333333333333333333333333';
+const id=`0x${'a'.repeat(64)}` as Hex, txHash=`0x${'b'.repeat(64)}` as Hex, blockHash=`0x${'c'.repeat(64)}` as Hex, zero='0x0000000000000000000000000000000000000000', zero32=`0x${'0'.repeat(64)}` as Hex;
+const code='0x6000' as Hex, codeHash=keccak256(code), expiry=2000n;
+const input=prepareProposeRequest(guard,pauseAction(target),expiry,1000n).data;
+const digest=createHash('sha256').update(Buffer.from(input.slice(2),'hex')).digest('hex');
+const identity={address:signer,workspaceId:guard,chainId:9800} as const;
+const block={number:10n,hash:blockHash,timestamp:1000n};
+const eventAbi=parseAbi(['event ProposalCreated(bytes32 indexed proposalId,uint256 indexed nonce,address indexed proposer,uint64 expiry,uint8 required,bytes32 actionHash)']);
+const topics=encodeEventTopics({abi:eventAbi,eventName:'ProposalCreated',args:{proposalId:id,nonce:1n,proposer:signer}});
+const data=encodeAbiParameters([{type:'uint64'},{type:'uint8'},{type:'bytes32'}],[expiry,1,zero32]);
+const proposal={proposalId:id,proposer:signer,nonce:1n,expiry,action:{kind:0,target,account:zero,flag:false,thresholdKind:0,threshold:0,signer:zero,replacement:zero,cancelProposal:zero32,expectedFingerprint:zero32,expectedTargetCodeHash:zero32}} as unknown as ProposalSnapshot;
+function setup() {
+ const reader={getChainId:async()=>9800,getTransaction:async()=>({hash:txHash,chainId:9800,to:guard,from:signer,input,value:0n}),getReceipt:async()=>({transactionHash:txHash,status:'success',blockNumber:10n,blockHash}),getBlock:async()=>block} as ExecutionChainReader;
+ const events={getChainId:async()=>9800,getBlockNumber:async()=>10n,getBlock:async()=>block,getBytecode:async()=>code,getProposalLogs:async()=>[{address:guard,topics,data,blockNumber:10n,blockHash,transactionHash:txHash,transactionIndex:0n,logIndex:0n}]} as ProposalHistoryEventReader;
+ const gateway={getProposal:async()=>proposal};
+ return {reader,events,gateway,reconcile:createLiveProposalReconciler(reader,events,gateway,guard,codeHash)};
+}
+const args={transactionHash:txHash,calldataSha256:digest};
+test('confirms only canonical proposal transaction, event and matching proposal readback',async()=>{ const s=setup(); assert.equal((await s.reconcile(identity,args)).status,'confirmed'); s.gateway.getProposal=async()=>({...proposal,expiry:expiry+1n}); assert.equal((await s.reconcile(identity,args)).status,'mismatch'); });
+test('unknown, pending, reverted and mismatched transaction remain distinct',async()=>{ const s=setup(); s.reader.getTransaction=async()=>null; assert.equal((await s.reconcile(identity,args)).status,'unknown'); const t=setup(); t.reader.getReceipt=async()=>null; assert.equal((await t.reconcile(identity,args)).status,'pending'); const u=setup(); u.reader.getReceipt=async()=>({transactionHash:txHash,status:'reverted',blockNumber:10n,blockHash}); assert.equal((await u.reconcile(identity,args)).status,'reverted'); assert.equal((await u.reconcile(identity,{...args,calldataSha256:'0'.repeat(64)})).status,'mismatch'); });
+test('a reorganized receipt or missing creation event cannot confirm',async()=>{const s=setup(); s.reader.getBlock=async()=>({...block,hash:id}); assert.equal((await s.reconcile(identity,args)).status,'mismatch'); const t=setup(); t.events.getProposalLogs=async()=>[]; assert.equal((await t.reconcile(identity,args)).status,'readback_unavailable');});

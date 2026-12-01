@@ -5,7 +5,7 @@ export default async function DevelopersPage({
 }: {
   searchParams: Promise<{ returnTo?: string }>;
 }) {
-  if (process.env.NODE_ENV === "production") notFound();
+  if ((process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_ORRIV_PUBLIC_TESTNET !== "true")) notFound();
   const requested = (await searchParams).returnTo;
   const destinations: Record<string, string> = {
     "contracts/new": "/demo/w/northstar/contracts/new",

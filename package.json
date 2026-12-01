@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "next start --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test:demo": "node --experimental-strip-types --test frontend/demo-model.test.mjs",
     "test:frontend": "node --experimental-strip-types --test frontend/*.test.mjs"
