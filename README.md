@@ -1,83 +1,296 @@
-# Orriv
+<p align="center">
+  <img src="public/orriv-mark-plum.svg" width="64" height="64" alt="Orriv Split Aperture mark" />
+</p>
 
-Orriv is a Diana testnet workspace for compatible contracts protected by independent post-quantum approvals. An integrated application has completed a real proposal, two independent PQ approvals and execution on Diana using a restricted local test-account wallet adapter. The public Vercel deployment has verified signed sessions, workspace reads and typed proposal preparation; its preview also reconciled that execution. QoreX signing and a complete new transaction flow on the public deployment have not yet been verified.
+<h1 align="center">Orriv</h1>
 
-The isolated simulation is available at [orriv.vercel.app/demo](https://orriv.vercel.app/demo). It does not connect to Diana or a wallet. Live workspace availability depends on the explicit deployment configuration described below.
+<p align="center"><strong>Independent post-quantum approvals for exact contract operations on Diana.</strong></p>
 
-## Run locally
+<p align="center">
+  <a href="https://orriv.vercel.app/connect"><img src="public/readme/badge-live.svg" alt="App: live testnet" /></a>
+  <a href="https://orriv.vercel.app/demo"><img src="public/readme/badge-demo.svg" alt="Demo: walletless simulation" /></a>
+  <a href="https://docs.qorechain.io/getting-started/wallet-setup/"><img src="public/readme/badge-diana.svg" alt="Network: Diana 9800" /></a>
+  <a href="LICENSE"><img src="public/readme/badge-license.svg" alt="License: MIT" /></a>
+</p>
 
-Tested with Node.js 26.7.0 and npm 11.19.0. Install the pinned dependencies with `npm ci` at the repository root and in `backend/chain`, then run `npm run dev` from the root and open the local URL printed by Next.js.
+A valid EVM executor key should not be enough to perform a sensitive contract operation. Orriv adds operation-specific approval policies to compatible contracts, so a designated executor can act only after the guard verifies the required distinct ML-DSA-87 approvals.
 
-- `/` opens the entry screen.
-- `/demo` opens an isolated workspace in this browser tab. It uses session storage and never calls a wallet or RPC. Settings can restore the original fixture.
-- `/connect` and `/app` keep live access closed by default. An opt-in local HTTPS server or explicitly configured Vercel adapter supplies the session boundary and Diana reads.
-- `/developers` describes integration requirements. A tested contract integration example is pending.
+Orriv builds on two Diana capabilities. A scoped EVM authorization window limits when and where the executor's classical EVM key may act. Diana's `pqcVerify` and `pqcKeyStatus` precompiles let the guard verify the exact approved operation against each signer's currently registered post-quantum key. The window authorizes bounded EVM activity; Orriv separately decides whether one particular operation has enough independent approval.
 
-By default these preview routes return 404 in production. An explicit testnet build can enable them; building alone does not deploy or verify the application.
+**[Open the live testnet app](https://orriv.vercel.app/connect)** · **[Try the walletless demo](https://orriv.vercel.app/demo)** · **[Read the product story](PRODUCT.md)** · **[Review the audit notes](docs/AUDIT.md)**
 
-### Experimental local Diana session
+## Product preview
 
-Install the `backend/chain` dependencies as above. Start Next.js on loopback with `NEXT_PUBLIC_ORRIV_SESSION_ENABLED=true`, then start `node --experimental-strip-types backend/chain/src/local-session-server.ts` with these server-only environment variables:
+<img src="public/readme/demo-overview.png" alt="Orriv walletless demo overview showing operations, approval state and linked contracts" />
 
-- `ORRIV_LOCAL_ORIGIN`: exact HTTPS loopback origin, such as `https://127.0.0.1:3443`.
-- `ORRIV_LOCAL_NEXT_PORT`: the loopback port used by Next.js.
-- `ORRIV_LOCAL_TLS_KEY_FILE` and `ORRIV_LOCAL_TLS_CERT_FILE`: paths to a local TLS key and certificate for that origin.
-- `ORRIV_LIVE_GUARD_ADDRESS`, `ORRIV_LIVE_GUARD_RUNTIME_CODE_HASH`, and `ORRIV_LIVE_GUARD_DEPLOYMENT_BLOCK`: independently verified Diana deployment pins.
-- `ORRIV_LIVE_TARGET_RUNTIME_HASHES`: a JSON object mapping independently verified target addresses to their runtime hashes. Only the bundled, separately reviewed immutable targets are available for target actions.
+**Workspace overview.** The demo keeps operations, quorum state and target state in one isolated session.
 
-Open the HTTPS origin. The server accepts only loopback connections and holds sessions in its own process. A local TLS certificate must be trusted by the browser for secure cookies and wallet interaction. Do not expose this development server to a public network. Approval files come from the independent local signer described in `tools/orriv-guard-signer/README.md`; wallet session signing does not count as a PQ approval.
+<p align="center">
+  <img src="public/readme/demo-overview-mobile.png" width="390" alt="Orriv walletless demo overview on a mobile viewport" />
+</p>
 
-### Single-process public testnet mode
+**Purpose-built mobile layout.** The same simulated workspace uses compact records and bottom navigation.
 
-The direct-TLS hosting mode requires one dedicated, non-autoscaled process for the HTTPS gateway and its in-memory sessions, challenges and cursors. Restarts invalidate sessions and cursors. Build the UI with `NEXT_PUBLIC_ORRIV_PUBLIC_TESTNET=true NEXT_PUBLIC_ORRIV_SESSION_ENABLED=true npm run build`, then start Next with `npm start -- --port 4317`; the start script binds Next to `127.0.0.1`. Verify the Next listener is unreachable from outside the host. Do not place an untrusted TLS-terminating proxy in front of this service: its client throttling uses the real directly connected TLS socket address, not forwarding headers.
+<img src="public/readme/demo-operation.png" alt="Orriv operation detail showing the exact action, independent signer approvals and execution state" />
 
-Set `ORRIV_SESSION_NETWORK_MODE=public-direct-tls`, `ORRIV_PUBLIC_ORIGIN` to the exact public HTTPS origin with a DNS hostname, `ORRIV_PUBLIC_BIND_ADDRESS` to the intended listener IP, `ORRIV_PUBLIC_TLS_KEY_FILE` and `ORRIV_PUBLIC_TLS_CERT_FILE` to certificate files on the server, and `ORRIV_PUBLIC_NEXT_PORT=4317`. Supply the same server-owned Diana guard, deployment block and runtime pins listed above. Start `node --experimental-strip-types backend/chain/src/local-session-server.ts`. Firewall all other service ports, serve only through this TLS listener, and verify origin rejection, secure cookies, rate limiting, wallet access and receipt reconciliation on the actual host before sharing its URL. Never put signing keys or wallet recovery phrases on the server. This mode is prepared for a single-instance testnet deployment; no public deployment has yet been verified.
+The screenshots above are from the public walletless simulation. They are product evidence, not chain receipts. Live Diana session and transaction evidence is documented separately below.
 
-An experimental Vercel adapter uses the migration in `backend/chain/migrations/orriv-session.sql` and a server-only pooled Neon `DATABASE_URL` for atomic challenges, hashed sessions, rate limits and history cursors. It requires the exact `ORRIV_PUBLIC_ORIGIN`, the Diana pins above, `ORRIV_VERCEL_LIVE_ENABLED=true`, and both public testnet build flags. Routes remain closed without explicit configuration. The adapter depends on Vercel ingress overwriting client IP headers and must not be used behind an untrusted proxy. The preview passed signed-session, authorization, rate-limit, typed-preparation and receipt-readback checks using project test accounts; a complete new Vercel transaction flow remains unverified. Do not place wallet keys or recovery phrases in Neon or Vercel.
+## How to test Orriv
 
-## Checks
+### Path 1: walletless interactive demo
 
-Run `npm run typecheck`, `npm run test:frontend`, and `npm run build`. Model tests exercise simulation state only. They do not prove contract enforcement, signature validity, or live authorization.
+This is the fastest complete product walkthrough. It needs no wallet, test QOR or account.
 
-The workspace includes persistent responsive navigation, filtered-list return with scroll and focus recovery, proposal review, distinct signer approvals, executor actions, lifecycle history, policy and signer governance, dedicated policy and registered signer forms, contract address validation with honest verification-unavailable recovery, and reset. Dialogs support keyboard containment, safe cancellation and reduced motion. Simulation outcomes are local state changes. They are not blockchain receipts, hashes, or evidence of a deployed application.
+1. Open [orriv.vercel.app/demo](https://orriv.vercel.app/demo).
+2. Select **Unpause application** from the overview.
+3. Use the identity control to switch from **Execution account** to **Signer B**, open **Review approval**, then select **Approve operation**.
+4. Switch back to **Execution account** and execute the now-authorized operation.
+5. Confirm that the operation outcome and application-contract state update together.
+6. Use **Settings → Reset workspace** to restore the deterministic fixture.
 
-Reusable presentation components also cover connection and access states, workspace setup, nullable workspace records, loading and stale reads, exact approval review, pending or unknown submission, and receipt plus target-state verification. They accept caller-supplied evidence and actions. The demo uses shared workspace and form views while retaining its own state controllers. Missing data stays unverified; a confirmed receipt alone never displays verified execution.
+The demo stores its state in the current browser session. Role switching, approvals, execution and reset are simulated. It never requests a wallet and never calls Diana RPC.
 
-The experimental local integration supports a signed wallet session, scoped workspace reads, selected typed proposals, locally imported PQ approval envelopes, execution receipt checks, and typed candidate signer/target inspection before proposal review. Candidate inspection results are shown only when the server response matches the submitted address, target kind and configured guard; proposal preparation repeats the eligibility or runtime-hash check. The session store is single-process, single-workspace and ephemeral. A full proposal, independent two-signer approval and execution flow was verified on Diana using project test accounts and a local EIP-1193 adapter. QoreX signing remains unverified. A positive candidate signer review and unsigned add-signer simulation were verified against Diana; a complete on-chain signer addition and removal have not been verified through this app.
+### Path 2: live Diana workspace
 
-## Diana application proof
+The live route is for a registered signer or executor of the deployed workspace.
 
-On 1 December 2026 the local integrated application submitted an unpause proposal through Diana testnet, collected two independent ML-DSA-87 approvals and executed it. The pause target was read as paused before the operation and independently read as unpaused afterwards.
+1. Use an EIP-1193 wallet on **Diana testnet**, EVM chain ID `9800`.
+2. Open [orriv.vercel.app/connect](https://orriv.vercel.app/connect) and approve the readable session-identity message.
+3. Orriv checks current workspace membership on Diana before issuing the secure session.
+4. Inspect the authoritative contracts, policies, signers, proposals and lifecycle history.
+5. Proposal, approval and execution transactions require the relevant workspace role, test QOR and a live EVM authorization window that covers the guard.
+6. A PQ approval is created separately with the local signer, reviewed against the exact on-chain message, then imported into Orriv. `personal_sign` establishes session identity only.
+7. After execution, use Orriv's receipt reconciliation to match the guard call, event, proposal and independent target-state readback.
 
-- Guard: `0xC5eA4a98B792139859ac59A8FDDe102853d1e6f0`; pause target: `0x265c6B6a001B890D05f90b42c883413bf1CE1c0d`; registry target: `0x69e79cEf010804ffc44186CeE0Ad404788a2eb29`.
-- Proposal: `0x9343650f30a4ac171f3c24c29915f34315a99c7794d9f5bd4d149452648e8e0f`; creation transaction: `0x1b6bdacf23457f1560041b0088b323e7367f1dadc7bedf60e1fe99861b9cd552`.
-- Approval transactions: `0xdd59269045a5845c25515214ed190a83ae56654c774c114e3260600e886ea288` and `0x208754a1bba19ef850183e63da0ed4cd066c8f85185bb4f858fd53c3a83e29bf`.
-- Execution: `0xf7591c4185b7a77980600c735f141f33ede663c19386d283e89a7ce7dc0e173e`, successful at block 11068110. The application reconciled the receipt and target state; a separate `paused()` call returned `false`.
+The deployed workspace accounts are project test identities, so an unrelated wallet is expected to receive access denied. Use the demo for an unrestricted product walkthrough. The public deployment has verified signed sessions, live reads, typed proposal preparation and reconciliation of an existing receipt. A complete new transaction originating from the public deployment and QoreX signing remain unverified.
 
-The native testnet addresses corresponding to the accounts used in this proof are:
+For wallet and testnet setup, use the official [QoreChain wallet guide](https://docs.qorechain.io/getting-started/wallet-setup/), [Diana network details](https://build.qorechain.io/start) and [testnet faucet](https://dashboard.qorechain.io/).
+
+## The operation journey
+
+```mermaid
+flowchart LR
+    A[Enter workspace] --> B[Read target and policy]
+    B --> C[Propose one typed action]
+    C --> D[Review exact approval message]
+    D --> E[Collect distinct PQ approvals]
+    E --> F{Current quorum?}
+    F -- No --> G[Execution refused]
+    G --> E
+    F -- Yes --> H{Executor window valid?}
+    H -- No --> I[Open or repair scoped window]
+    I --> H
+    H -- Yes --> J[Execute through OrrivGuard]
+    J --> K[Reconcile receipt and event]
+    K --> L[Read target state independently]
+```
+
+Approval quorum and the executor's Diana authorization window are deliberately separate. An open window does not create an Orriv approval, and an Orriv quorum does not open a window.
+
+## What the implementation enforces
+
+| Boundary | Behavior |
+| --- | --- |
+| Typed actions | The guard supports pause, unpause, registry-entry, target-registration, threshold, signer and cancellation actions. It exposes no arbitrary calldata executor. |
+| Exact approval context | Each approval binds Diana, guard, workspace, executor, proposal, action fields, proposer, signer, current key fingerprint, policy epoch, nonce and expiry. |
+| Distinct current keys | The guard checks registered, possession-proven ML-DSA-87 keys, rejects duplicate identities and fingerprints, and revalidates approval fingerprints at execution. |
+| Guard-only targets | The bundled immutable targets expose a `guard()` link and reject state changes from any other caller. |
+| Protected governance | Signer, threshold and target changes use the same proposal and approval mechanism and advance the policy epoch. |
+| Verified outcome | A transaction hash alone is not success. The backend checks the canonical receipt, exact guard call, proposal event and typed target postcondition. |
+
+## Architecture and trust boundaries
+
+```mermaid
+flowchart TB
+    subgraph Browser
+      UI[Next.js workspace]
+      Wallet[EIP-1193 wallet]
+      Demo[Isolated demo state]
+    end
+
+    subgraph Vercel
+      Session[Session and workspace routes]
+      Gateway[Typed Diana gateway]
+    end
+
+    Neon[(Neon Postgres\nchallenges, sessions, limits, cursors)]
+    RPC[Diana EVM RPC\nchain 9800]
+    Guard[OrrivGuard]
+    Verify[pqcVerify and pqcKeyStatus]
+    Targets[Immutable pause and registry targets]
+    Signer[Local ML-DSA-87 signer]
+
+    UI <--> Wallet
+    UI --> Session
+    Session <--> Neon
+    Session --> Gateway
+    Gateway --> RPC
+    Wallet --> RPC
+    Signer --> UI
+    RPC --> Guard
+    Guard --> Verify
+    Guard --> Targets
+    Demo -. no wallet, RPC or session calls .-> UI
+```
+
+- The browser owns wallet prompts and user-controlled approval-file import.
+- Vercel functions enforce exact origin, session membership, bounded request bodies, replay protection and rate limits. Neon supplies shared atomic state for the serverless deployment.
+- The gateway performs canonical block-pinned reads, builds only supported typed unsigned transactions and never holds wallet or PQ signing keys.
+- The local Go signer reads the exact live approval message and writes one approval envelope after explicit terminal review. It does not broadcast.
+- The contracts remain authoritative. The UI and database cannot create quorum or change a protected target by themselves.
+- Demo state has its own controller and session storage. It never shares live providers, cookies or chain state.
+
+## Verified Diana proof
+
+### Current deployment
+
+| Item | Value |
+| --- | --- |
+| Native chain | `qorechain-diana` |
+| EVM chain ID | `9800` |
+| RPC | `https://evm-testnet.qore.host` |
+| Guard | `0xC5eA4a98B792139859ac59A8FDDe102853d1e6f0` |
+| Guard deployment block | `10967227` |
+| Guard runtime hash | `0x74303318b1594f9c3eed4512e38a850683100b2b18c8a473736298ce9bc0e16c` |
+| Pause target | `0x265c6B6a001B890D05f90b42c883413bf1CE1c0d` |
+| Registry target | `0x69e79cEf010804ffc44186CeE0Ad404788a2eb29` |
+
+Native testnet addresses used by the current workspace:
 
 - Signer A: `qor145zrys77zxm6g0p6gmr7hq4vp3e8dgz0kr5zkf`
 - Signer B: `qor1290kqy807627yyttexgeyhe780h4dv2puwapxp`
 - Executor: `qor134y6ztrqmk2skzpmmu0apv2v5hnnqj6vsq0sqe`
 
-This test used a restricted local wallet adapter backed by project test accounts, with PQ approvals reviewed and signed independently. It does not establish QoreX signing or a complete transaction executed from the public deployment. The session signature identifies the user and is not a PQ approval.
+### Application flow
 
-## Diana contract proof
+On 1 December 2026, the integrated local application used a restricted EIP-1193 test-account adapter to submit one unpause proposal, collect two separately reviewed ML-DSA-87 approvals and execute through the deployed guard. The pause target was read as paused before the operation and independently read as unpaused after the successful receipt.
 
-The contracts in `contracts/` are an unaudited testnet draft. They provide a shared guard, a pause target and a registry target with typed operations. The guard validates distinct registered post-quantum approvals against Diana's precompiles; its governance controls target registration, policy and signer changes. Live access requires an explicitly configured deployment and an authorized workspace account.
+| Evidence | Transaction or result |
+| --- | --- |
+| Proposal | `0x9343650f30a4ac171f3c24c29915f34315a99c7794d9f5bd4d149452648e8e0f` |
+| Proposal creation | `0x1b6bdacf23457f1560041b0088b323e7367f1dadc7bedf60e1fe99861b9cd552` |
+| Signer A approval | `0xdd59269045a5845c25515214ed190a83ae56654c774c114e3260600e886ea288` |
+| Signer B approval | `0x208754a1bba19ef850183e63da0ed4cd066c8f85185bb4f858fd53c3a83e29bf` |
+| Execution | `0xf7591c4185b7a77980600c735f141f33ede663c19386d283e89a7ce7dc0e173e` |
+| Receipt | Success at block `11068110` |
+| Independent postcondition | `PauseTarget.paused()` returned `false` |
 
-The Unicode-name revision was exercised on Diana testnet (EVM chain ID 9800): a 1-of-2 approval paused its first target, and two independent approvals enabled an entry on its second target. Registry execution transaction `0xc17e05602825e74b190c0c0b6406933d4f7d3a9eb036570c6742c6bc3ca93de5` succeeded, and a separate backend read confirmed the entry was enabled. The earlier registry proof was performed outside the current live application.
+An earlier Diana guard check used a real guard-only executor window and called `execute` with zero approvals and then one valid approval. Both `eth_call` simulations returned `InsufficientApprovals()` and the target remained unchanged. These were read-only simulations under a real scoped window, not mined reverted transactions. Direct calls to both bundled targets returned `OnlyGuard()`.
 
-The current deployment has two signers and a 2-of-2 governance threshold. Losing either signer prevents the remaining signer from approving a replacement or policy change; the executor is immutable and cannot be replaced. There is no recovery bypass. Establish an appropriate recovery arrangement before relying on a deployment. The live target-registration option is not offered for this deployment: both reviewed, pinned targets are already registered and no additional target has been approved.
+The registry target was also exercised independently: proposal `0x83936f657a1a7dfcf83ffb1f968c8ec8c3627a7002680c0d7481b7e1240766b4` collected two approvals and execution `0xc17e05602825e74b190c0c0b6406933d4f7d3a9eb036570c6742c6bc3ca93de5` changed the selected entry from disabled to enabled. This second-target proof was performed through the chain tooling before the current application flow.
 
-Approvals bind the current registered key fingerprint, not a registry-provided key version. If a registry allowed a signer to rotate away from a key and later restore it, an earlier approval for that key could count again. Diana's retired-key rule rejected a tested return to a previously used key; Orriv depends on that chain rule and does not independently verify every registry recovery or migration path. When a key changes, cancel and recreate pending proposals as an operational precaution.
+Use the [QoreChain explorer](https://explore.qore.network/) or the public Diana RPC to inspect these hashes.
 
-Run the contract checks with `forge test --root contracts -vv` and `forge fmt --root contracts --check`. Local tests mock the post-quantum precompiles; the live tests use Diana's registered keys and verifier. QoreX wallet signing remains unverified. Two same-settings QCAI reports and their findings are documented in [docs/AUDIT.md](docs/AUDIT.md); they are automated reports, not a formal audit.
+## Contracts and compatible targets
 
-The gateway in `backend/chain/` reads this workspace, signer eligibility, proposals and typed target state using trusted code-hash pins. The experimental local integration prepares scoped unsigned transactions for the wallet; it does not hold signing keys or broadcast on the user’s behalf. Its README contains gateway setup and smoke-test instructions.
+[`OrrivGuard.sol`](contracts/src/OrrivGuard.sol) is compiled with Solidity `0.8.24`, optimizer enabled for 200 runs and `via_ir = true`. It is fixed to Diana chain ID `9800` and uses:
 
-Only compatible targets with independently verified authority are appropriate. A target's `guard()` response and runtime code hash alone cannot prove that a proxy or another privileged path cannot bypass the guard. The included targets are immutable examples; the draft is not a mainnet deployment or a security certification.
+- `pqcVerify` at `0x0000000000000000000000000000000000000a01`
+- `pqcKeyStatus` at `0x0000000000000000000000000000000000000a02`
 
-Font and icon licenses and attribution are in `public/licenses/`.
+The included [`PauseTarget.sol`](contracts/src/targets/PauseTarget.sol) and [`RegistryTarget.sol`](contracts/src/targets/RegistryTarget.sol) are the minimal integration examples. A compatible target must:
 
-Both QCAI reports and their finding dispositions are linked from [docs/AUDIT.md](docs/AUDIT.md).
+1. expose its immutable Orriv guard through `guard()`;
+2. accept the protected state-changing function only when `msg.sender` is that guard;
+3. use a typed action supported by the guard;
+4. have its runtime code hash independently pinned and reviewed before registration; and
+5. avoid proxy or administrator paths that could bypass the guard.
+
+Runtime hash equality and `guard()` wiring do not prove that an arbitrary target has no hidden authority path. The public live server therefore enables only the two reviewed immutable target pins.
+
+## Run locally
+
+### Prerequisites
+
+- Node.js `26.7.0` and npm `11.19.0` were used for the current verification. The event tooling requires Node.js 20 or newer.
+- Foundry with Forge for Solidity checks. The current verified Forge version is `1.7.1`.
+- Go `1.26.1` only if you are testing the portable local signer.
+
+### Install and open the UI
+
+```sh
+git clone https://github.com/Web3Kyami/Orriv.git
+cd Orriv
+npm ci
+npm --prefix backend/chain ci
+npm run dev
+```
+
+Open the URL printed by Next.js. The local development build exposes `/demo`, `/connect` and `/developers`. The demo needs no environment variables.
+
+### Configuration
+
+Copy `.env.example` to a local ignored environment file and supply only the deployment mode you are running. Do not place wallet keys, recovery phrases or PQ private keys in application environment variables.
+
+The server-owned live configuration pins:
+
+- the Diana guard address, runtime hash and deployment block;
+- the reviewed target addresses and runtime hashes;
+- the exact public HTTPS origin; and
+- a server-only Neon connection string for the Vercel session store.
+
+Routes fail closed unless the live build and runtime flags are explicitly enabled. See [`backend/chain/README.md`](backend/chain/README.md) for the read-only smoke tests, local HTTPS session server and Vercel adapter boundary.
+
+## Verification commands
+
+Run the frontend, demo, type and production-build checks from the repository root:
+
+```sh
+npm run test:frontend
+npm run test:demo
+npm run typecheck
+npm run build
+```
+
+Run the chain gateway checks separately:
+
+```sh
+npm --prefix backend/chain test
+npm --prefix backend/chain run typecheck
+```
+
+Run the contract checks:
+
+```sh
+forge test --root contracts
+forge fmt --root contracts --check
+```
+
+Run the portable signer checks with Go available:
+
+```sh
+cd tools/orriv-guard-signer
+go test -count=1 ./...
+go vet ./...
+```
+
+At revision `52a87903dab07b9dc33543cae81c4ad4af65ab4c`, fresh checks passed 44 frontend tests, 16 demo tests, 164 backend tests and 48 Foundry tests, plus both TypeScript checks, Forge formatting, the production build, Go tests and Go vet. Local contract tests mock Diana's PQ precompiles; the real Diana receipts above establish a different boundary.
+
+## Repository map
+
+| Path | Responsibility |
+| --- | --- |
+| `app/`, `components/`, `frontend/` | Next.js routes, live and demo controllers, wallet/session adapter, presentation and browser tests |
+| `backend/chain/` | Canonical Diana reads, typed transaction preparation, sessions, Neon storage and receipt reconciliation |
+| `contracts/` | Orriv guard, two immutable compatible targets and Foundry tests |
+| `tools/orriv-guard-signer/` | User-controlled local ML-DSA-87 approval review and signing |
+| `docs/audit/` | Two dated QCAI PDF reports |
+| `public/readme/` | Public screenshots, cover and branded status assets |
+
+## Security scope and known limits
+
+- Orriv is a Diana testnet prototype. It is not a mainnet deployment or a security certification.
+- The current deployment has two signers and a 2-of-2 governance threshold. Loss of either signer blocks signer replacement and policy recovery. The executor is immutable.
+- Approvals bind the current registered-key fingerprint. Orriv relies on Diana's retired-key rule to prevent restoration of a previously retired key. One real rotation-back attempt was rejected; complete recovery and migration coverage remains unverified.
+- The public deployment has not completed a fresh proposal, two approvals and execution entirely through the public browser route. QoreX transaction signing remains unverified.
+- Compatible target review remains part of the trust boundary. A proxy can retain the same proxy runtime while changing its implementation.
+- A confirmed receipt is canonical at observation, not a promise of irreversible economic finality.
+- The two [QCAI reports](docs/AUDIT.md) are automated, AI-assisted analyses. They are not a formal independent audit. Finding dispositions and source correspondence are documented in [`docs/AUDIT.md`](docs/AUDIT.md).
+
+## Stack, credits and license
+
+Orriv uses [Next.js](https://nextjs.org/), [React](https://react.dev/), [viem](https://viem.sh/), [node-postgres](https://node-postgres.com/), [QoreSign](https://github.com/qorechain/qoresign), [Foundry](https://book.getfoundry.sh/) and Go's `x/crypto`. Open-source versions are pinned in the lockfiles and Go module files.
+
+Instrument Sans, IBM Plex Mono and Phosphor icon attribution is recorded in [`public/licenses/`](public/licenses/). The Split Aperture mark is the original approved Orriv design asset.
+
+Released under the [MIT License](LICENSE). Built for the [Build Before Q-Day Post-Quantum dApp track](https://build.qorechain.io/prizes).
